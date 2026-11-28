@@ -33,6 +33,8 @@ function confirmBtn(btn, label, fn) { // two-tap confirm, no dialogs
 const ICON = {
   row: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 17h18M6 17l4-8 5 3 3-5"/><circle cx="10" cy="7" r="2"/></svg>`,
   strength: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>`,
+  bench: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v3M5 6l2 2M19 6l-2 2"/><circle cx="12" cy="14" r="7"/><path d="M12 14l3-3"/></svg>`,
+  cardio: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="14" cy="4" r="2"/><path d="M8 21l3-6 3 2v4M6 12l3-3 4 1 3 3h3"/></svg>`,
   free: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>`
 };
 
@@ -194,7 +196,7 @@ function parseHr(text, from, to) {
   out.sort((a, b) => a[0] - b[0]);
   return { total, kept: out.filter((p, i) => i === 0 || p[0] !== out[i - 1][0] || p[1] !== out[i - 1][1]) };
 }
-function setText(s) { return s.measure === "secs" ? `${fmtNum(s.reps)} s${s.weight > 0 ? ` @ ${fmtNum(s.weight, 2)} kg` : ""}` : `${s.weight > 0 ? fmtNum(s.weight, 2) + " kg" : "BW"} × ${fmtNum(s.reps)}`; }
+function setText(s) { if (s.measure === "band") return `${bandOf(s.band)[0] === "none" ? "No band" : bandOf(s.band)[1].split(" (")[0] + " band"} × ${fmtNum(s.reps)}`; return s.measure === "secs" ? `${fmtNum(s.reps)} s${s.weight > 0 ? ` @ ${fmtNum(s.weight, 2)} kg` : ""}` : `${s.weight > 0 ? fmtNum(s.weight, 2) + " kg" : "BW"} × ${fmtNum(s.reps)}`; }
 function repsText(t, ex) { const r = t.repsFrom && t.repsFrom < t.reps ? `${t.repsFrom}–${t.reps}` : `${t.reps}`; return `${r}${isTimed(ex) ? " s" : ""}`; }
 function targetText(ex, t) { t = t || ex; return `${t.sets || 0} × ${repsText(t, ex)}${t.weight > 0 ? ` @ ${fmtNum(t.weight, 2)} kg` : ""}${t.rest ? ` · rest ${fmtDur(t.rest)}` : ""}`; }
 function pace500(seconds, metres) { return metres > 0 ? fmtDur(seconds / (metres / 500)) : "–"; }
@@ -268,9 +270,9 @@ async function render() {
     if (!S.me) return;
   }
   $("#tabs").hidden = false;
-  const views = { home: renderHome, prog: renderProg, sess: renderSessPreview, live: renderLive, log: renderLog, history: renderHistory, fitness: renderFitness, pprog: renderProgProgress, me: renderMe, edit: renderEdit, rowform: renderRowForm, import: renderImport };
+  const views = { bench: renderBench, cardio: renderCardioForm, home: renderHome, prog: renderProg, sess: renderSessPreview, live: renderLive, log: renderLog, history: renderHistory, fitness: renderFitness, pprog: renderProgProgress, me: renderMe, edit: renderEdit, rowform: renderRowForm, import: renderImport };
   const fn = views[view] || renderHome;
-  setTab({ home: "home", prog: "home", sess: "home", live: "home", pprog: "home", edit: "home", rowform: "home", import: "home", history: "history", log: "history", fitness: "fitness", me: "me" }[view] || "home");
+  setTab({ bench: "fitness", cardio: "home", home: "home", prog: "home", sess: "home", live: "home", pprog: "home", edit: "home", rowform: "home", import: "home", history: "history", log: "history", fitness: "fitness", me: "me" }[view] || "home");
   fn(app, arg);
   syncPill();
 }
@@ -345,7 +347,8 @@ function renderHome(app) {
   } else {
     h += `<div class="card flat empty stack"><h3>No programme yet</h3><p>Create your own, or import one Tiago or Claude has made for you.</p></div>`;
   }
-  h += `<div class="row"><a class="btn" href="#edit-new">+ New programme</a><a class="btn" href="#import">Import a file</a><a class="btn ghost" href="#sess-free">Free session</a></div></div>`;
+  h += `<div class="row"><a class="btn" href="#edit-new">+ New programme</a><a class="btn" href="#import">Import a file</a><a class="btn ghost" href="#sess-free">Free session</a></div>
+    <div class="row"><a class="btn" href="#cardio">Log a run or other workout</a><a class="btn" href="#bench">Record benchmark tests</a></div></div>`;
   app.innerHTML = h;
 }
 
@@ -438,13 +441,14 @@ function renderLive(app) {
     h += `<div class="restbar" id="restbar" data-t="${lastSet.t}" data-rest="${rest}"><div><div class="small">Rest${rest ? ` · target ${fmtDur(rest)}` : ""}</div><div class="clock" id="restclock">0:00</div></div><div class="small" style="text-align:right">Last: ${esc(lastSet.exName)}<br>${esc(setText(lastSet))}</div></div>`; }
   (log.exercises || []).forEach(ex => {
     const mine = sets.filter(s => s.exId === ex.id), prev = lastFor(ex.name, log.id);
-    const d = draft[ex.id] || { w: mine.length ? mine[mine.length - 1].weight : (prev ? prev.sets[prev.sets.length - 1].weight : ex.weight || 0), r: mine.length ? mine[mine.length - 1].reps : ex.reps || 0 };
+    const lastBand = mine.length ? mine[mine.length - 1].band : prev ? prev.sets[prev.sets.length - 1].band : null;
+    const d = draft[ex.id] || { b: lastBand || "medium", w: mine.length ? mine[mine.length - 1].weight : (prev ? prev.sets[prev.sets.length - 1].weight : ex.weight || 0), r: mine.length ? mine[mine.length - 1].reps : ex.reps || 0 };
     draft[ex.id] = d; const done = ex.sets && mine.length >= ex.sets; const tm = isTimed(ex);
     h += `<div class="card ex" id="ex-${esc(ex.id)}">
       <div class="ex-head"><div class="grow"><h3>${esc(ex.name)}</h3><div class="target">${esc(targetText(ex))}</div>${ex.note ? `<div class="small muted">${esc(ex.note)}</div>` : ""}${prev ? `<div class="small">Last time: ${prev.sets.map(setText).map(esc).join(", ")}</div>` : ""}</div>${done ? `<span class="pill good">Done</span>` : `<span class="pill num">${mine.length}/${ex.sets || "–"}</span>`}</div>
       ${mine.length ? `<div>${mine.map((s, i) => `<div class="setline"><span class="n">${i + 1}</span><span class="num">${esc(setText(s))}</span><span class="when">${fmtTime(s.t)}</span><button class="ghost danger" data-del="${esc(s.id)}" aria-label="Delete set ${i + 1}">Delete</button></div>`).join("")}</div>` : ""}
       <div class="entry">
-        <label class="f">Weight (kg)${tm ? ", optional" : ""}<div class="step"><button data-adj="${esc(ex.id)}|w|-2.5" aria-label="Less weight">−</button><input id="w-${esc(ex.id)}" inputmode="decimal" value="${d.w || 0}" aria-label="Weight in kg"><button data-adj="${esc(ex.id)}|w|2.5" aria-label="More weight">+</button></div></label>
+        ${ex.measure === "band" ? `<label class="f">Band<select id="b-${esc(ex.id)}" style="min-height:48px">${BANDS.map(x => `<option value="${x[0]}" ${x[0] === (d.b || "medium") ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select></label>` : `<label class="f">Weight (kg)${tm ? ", optional" : ""}<div class="step"><button data-adj="${esc(ex.id)}|w|-2.5" aria-label="Less weight">−</button><input id="w-${esc(ex.id)}" inputmode="decimal" value="${d.w || 0}" aria-label="Weight in kg"><button data-adj="${esc(ex.id)}|w|2.5" aria-label="More weight">+</button></div></label>`}
         <label class="f">${tm ? "Seconds" : "Reps"}<div class="step"><button data-adj="${esc(ex.id)}|r|${tm ? -5 : -1}" aria-label="Fewer">−</button><input id="r-${esc(ex.id)}" inputmode="numeric" value="${d.r || 0}" aria-label="${tm ? "Seconds" : "Reps"}"><button data-adj="${esc(ex.id)}|r|${tm ? 5 : 1}" aria-label="More">+</button></div></label>
         <button class="primary go" data-log="${esc(ex.id)}">Log set ${mine.length + 1}</button>
       </div></div>`;
@@ -460,9 +464,11 @@ function renderLive(app) {
   $$(".step input").forEach(inp => inp.oninput = () => { const k = inp.id[0], id = inp.id.slice(2); draft[id][k] = parseFloat(inp.value) || 0; });
   $$("[data-log]").forEach(b => b.onclick = () => {
     const ex = log.exercises.find(e => e.id === b.dataset.log);
-    const w = parseFloat($(`#w-${CSS.escape(ex.id)}`).value) || 0, r = parseFloat($(`#r-${CSS.escape(ex.id)}`).value) || 0;
+    const wEl = $(`#w-${CSS.escape(ex.id)}`), bEl = $(`#b-${CSS.escape(ex.id)}`); const w = wEl ? parseFloat(wEl.value) || 0 : 0, r = parseFloat($(`#r-${CSS.escape(ex.id)}`).value) || 0;
     if (r <= 0) return toast(isTimed(ex) ? "Enter the seconds first." : "Enter the reps first.");
-    log.sets.push({ id: uid(), exId: ex.id, exName: ex.name, measure: ex.measure || "reps", weight: w, reps: r, t: Date.now() });
+    const set = { id: uid(), exId: ex.id, exName: ex.name, measure: ex.measure || "reps", weight: w, reps: r, t: Date.now() };
+    if (bEl) { set.band = bEl.value; draft[ex.id].b = bEl.value; }
+    log.sets.push(set);
     saveLog(log); toast("Set logged"); render();
   });
   $$("[data-del]").forEach(b => confirmBtn(b, "Sure?", () => { log.sets = log.sets.filter(s => s.id !== b.dataset.del); saveLog(log); render(); }));
@@ -549,11 +555,15 @@ function renderLog(app, id) {
   const log = S.logs.find(l => l.id === id);
   if (!log) { app.innerHTML = topBar("Session", "#history") + `<div class="card empty">That session isn't in your log.</div>`; return; }
   if (log.status === "active") { location.hash = "live"; return; }
+  if (log.kind === "bench") { location.hash = "bench-" + log.id; return; }
   const { p, s } = sessFor(log); const target = s && s.targetHr;
   const end = log.endedAt || (log.sets || []).reduce((a, x) => Math.max(a, x.t), log.startedAt);
   const st = hrStats(log, target), row = log.row;
   let h = topBar(log.name, "#history", `${log.planName ? log.planName + " · " : ""}${log.week ? "Week " + log.week + " · " : ""}${fmtDate(log.startedAt)}, ${fmtTime(log.startedAt)}`) + `<div class="stack">`;
-  if (row) {
+  if (log.cardio) {
+    const c = log.cardio;
+    h += `<div class="stats"><div class="stat"><div class="eyebrow">Time</div><div class="v num">${fmtDur(c.seconds)}</div></div>${c.km ? `<div class="stat"><div class="eyebrow">Distance</div><div class="v">${fmtNum(c.km, 2)}<small> km</small></div></div><div class="stat"><div class="eyebrow">Pace</div><div class="v num">${paceKm(c.seconds, c.km)}<small> /km</small></div></div>` : ""}<div class="stat"><div class="eyebrow">Avg HR</div><div class="v" style="color:var(--pulse)">${fmtNum(st ? st.avg : c.avgHr)}<small> bpm</small></div></div>${st ? `<div class="stat"><div class="eyebrow">Effort</div><div class="v">${fmtNum(st.trimp)}<small> pts</small></div></div>` : ""}</div>`;
+  } else if (row) {
     h += `<div class="stats">
       <div class="stat"><div class="eyebrow">Time</div><div class="v num">${fmtDur(row.seconds)}</div></div>
       <div class="stat"><div class="eyebrow">Distance</div><div class="v">${fmtNum(row.distance)}<small> m</small></div></div>
@@ -587,7 +597,7 @@ function renderLog(app, id) {
   }
   // re-assign to a programme session
   const opts = []; S.progs.forEach(pp => { const w = progWeek(pp, log.startedAt); if (w >= 1 && w <= (pp.weeks || 4)) (pp.sessions || []).filter(x => x.kind === (log.kind === "row" ? "row" : "strength")).forEach(x => opts.push({ v: `${pp.id}~${x.key}~${w}`, t: `${pp.name}: ${x.name}, week ${w}` })); });
-  if (opts.length) h += `<label class="f">Counts as<select id="assign"><option value="">Not part of a programme</option>${opts.map(o => `<option value="${esc(o.v)}" ${o.v === `${log.programmeId}~${log.sessionKey}~${log.week}` ? "selected" : ""}>${esc(o.t)}</option>`).join("")}</select></label>`;
+  if (opts.length && log.kind !== "cardio") h += `<label class="f">Counts as<select id="assign"><option value="">Not part of a programme</option>${opts.map(o => `<option value="${esc(o.v)}" ${o.v === `${log.programmeId}~${log.sessionKey}~${log.week}` ? "selected" : ""}>${esc(o.t)}</option>`).join("")}</select></label>`;
   if (!st || log.kind !== "row" || !row || row.source === "manual") h += hrImportCard(log, end, !!st);
   h += `<label class="f">Notes<textarea id="lnotes" style="font-family:var(--body);font-size:14px;min-height:60px">${esc(log.notes || "")}</textarea></label>`;
   h += `<button class="ghost danger" id="delLog">Delete this session</button></div>`;
@@ -703,8 +713,9 @@ function drawBars(el, data, { fmt, unit, color = "var(--accent)" }) {
 /* ---------------- HISTORY ---------------- */
 function logCard(l) {
   const st = hrStats(l), end = l.endedAt || l.startedAt;
-  const sub = l.kind === "row" && l.row ? `${fmtDur(l.row.seconds)} · ${fmtNum(l.row.distance)} m${l.row.avgSpm ? " · " + l.row.avgSpm + " spm" : ""}` : `${fmtDur((end - l.startedAt) / 1000)} · ${(l.sets || []).length} sets · ${fmtNum(logVolume(l))} kg`;
-  const hrp = st ? `<span class="pill hr">♥ ${fmtNum(st.avg)}</span>` : l.row && l.row.avgHr ? `<span class="pill hr">♥ ${fmtNum(l.row.avgHr)}</span>` : `<span class="pill">No HR</span>`;
+  if (l.kind === "bench") return `<a class="card link sess" href="#bench-${esc(l.id)}"><span class="kind">${ICON.bench}</span><div class="meta grow"><div class="eyebrow">${fmtDate(l.startedAt)}</div><h3>Benchmark tests</h3><p class="small muted">${MEASURES.filter(m => benchValue(l.bench, m.k) != null).map(m => m.name).join(", ")}</p></div></a>`;
+  const sub = l.kind === "cardio" && l.cardio ? `${fmtDur(l.cardio.seconds)}${l.cardio.km ? " · " + fmtNum(l.cardio.km, 2) + " km" : ""}${l.cardio.km ? " · " + paceKm(l.cardio.seconds, l.cardio.km) + " /km" : ""}` : l.kind === "row" && l.row ? `${fmtDur(l.row.seconds)} · ${fmtNum(l.row.distance)} m${l.row.avgSpm ? " · " + l.row.avgSpm + " spm" : ""}` : `${fmtDur((end - l.startedAt) / 1000)} · ${(l.sets || []).length} sets · ${fmtNum(logVolume(l))} kg`;
+  const hrp = st ? `<span class="pill hr">♥ ${fmtNum(st.avg)}</span>` : l.row && l.row.avgHr ? `<span class="pill hr">♥ ${fmtNum(l.row.avgHr)}</span>` : l.cardio && l.cardio.avgHr ? `<span class="pill hr">♥ ${fmtNum(l.cardio.avgHr)}</span>` : `<span class="pill">No HR</span>`;
   return `<a class="card link sess" href="#log-${esc(l.id)}"><span class="kind">${ICON[l.kind] || ICON.free}</span><div class="meta grow"><div class="eyebrow">${fmtDate(l.startedAt)} · ${fmtTime(l.startedAt)}${l.planName ? " · " + esc(l.planName) : ""}</div><h3>${esc(l.name)}</h3><p class="small muted">${sub}</p></div>${hrp}</a>`;
 }
 function renderHistory(app) {
@@ -728,11 +739,13 @@ function exerciseSection(scopeLogs, key) {
     const draw = () => {
       const n = exPick[key];
       const rows = scopeLogs.slice().reverse().map(l => { const ss = (l.sets || []).filter(s => s.exName === n); if (!ss.length) return null; const tm = ss[0].measure === "secs"; const top = ss.reduce((a, s) => (s.weight > a.weight || (s.weight === a.weight && s.reps > a.reps)) ? s : a, ss[0]);
+        if (ss[0].measure === "band") { const bestS = ss.reduce((a, s) => eqReps(s.reps, s.band) > eqReps(a.reps, a.band) ? s : a, ss[0]); return { l, tm: false, band: true, top: bestS, best: eqReps(bestS.reps, bestS.band), maxR: Math.max(...ss.map(s => s.reps)), vol: 0, reps: ss.reduce((a, s) => a + s.reps, 0) }; }
         return { l, tm, top, best: tm ? Math.max(...ss.map(s => s.reps)) : Math.max(...ss.map(s => e1rm(s.weight, s.reps))), maxR: Math.max(...ss.map(s => s.reps)), vol: ss.reduce((a, s) => a + (tm ? 0 : s.weight * s.reps), 0), reps: ss.reduce((a, s) => a + s.reps, 0) }; }).filter(Boolean);
       const lab = r => fmtShort(r.l.startedAt) + (r.l.week ? ` W${r.l.week}` : "");
       const r0 = rows[rows.length - 1], rF = rows[0];
       $(`#exSum-${key}`).innerHTML = `<div class="stats"><div class="stat"><div class="eyebrow">Last top set</div><div class="v" style="font-size:20px">${esc(setText(r0.top))}</div></div><div class="stat"><div class="eyebrow">Sessions</div><div class="v">${rows.length}</div></div>${rows.length > 1 && rF.best > 0 ? `<div class="stat"><div class="eyebrow">Change</div><div class="v" style="font-size:20px;color:${r0.best >= rF.best ? "var(--good)" : "var(--pulse)"}">${r0.best >= rF.best ? "+" : ""}${fmtNum((r0.best / rF.best - 1) * 100)}%</div></div>` : ""}</div>`;
-      if (rows[0].tm) { $(`#exL1-${key}`).textContent = "Longest hold (seconds)"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.best })), { fmt: v => fmtNum(v), unit: "s" }); $(`#exL2-${key}`).textContent = "Total seconds per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "s" }); }
+      if (rows[0].band) { $(`#exL1-${key}`).textContent = "Best set, in equivalent unassisted reps"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.best, note: setText(r.top) })), { fmt: v => fmtNum(v, 1), unit: "reps" }); $(`#exL2-${key}`).textContent = "Total reps per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "reps" }); }
+      else if (rows[0].tm) { $(`#exL1-${key}`).textContent = "Longest hold (seconds)"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.best })), { fmt: v => fmtNum(v), unit: "s" }); $(`#exL2-${key}`).textContent = "Total seconds per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "s" }); }
       else if (rows.some(r => r.best > 0)) { $(`#exL1-${key}`).textContent = "Estimated 1-rep max (kg)"; drawLine($(`#exC1-${key}`), rows.filter(r => r.best > 0).map(r => ({ label: lab(r), v: r.best, note: setText(r.top) })), { fmt: v => fmtNum(v, 1), unit: "kg" }); $(`#exL2-${key}`).textContent = "Volume per session (kg × reps)"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.vol })), { fmt: v => fmtNum(v), unit: "kg" }); }
       else { $(`#exL1-${key}`).textContent = "Most reps in a set"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.maxR })), { fmt: v => fmtNum(v), unit: "reps" }); $(`#exL2-${key}`).textContent = "Total reps per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "reps" }); }
     };
@@ -750,7 +763,7 @@ function heartSection(scopeLogs, key, targetFor) {
     const lab = x => fmtShort(x.l.startedAt);
     drawBars($(`#hE-${key}`), xs.map(x => ({ label: lab(x), v: Math.round(x.st.trimp), note: x.l.name })), { fmt: v => fmtNum(v), unit: "pts", color: "var(--pulse)" });
     drawLine($(`#hA-${key}`), xs.map(x => ({ label: lab(x), v: x.st.avg, note: x.l.name })), { fmt: v => fmtNum(v), unit: "bpm", color: "var(--pulse)" });
-    drawLine($(`#hW-${key}`), xs.filter(x => x.l.kind !== "row" && x.st.trimp > 0 && logVolume(x.l) > 0).map(x => ({ label: lab(x), v: logVolume(x.l) / x.st.trimp, note: x.l.name })), { fmt: v => fmtNum(v, 1), unit: "kg/pt" });
+    drawLine($(`#hW-${key}`), xs.filter(x => (x.l.kind === "strength" || !x.l.kind) && x.st.trimp > 0 && logVolume(x.l) > 0).map(x => ({ label: lab(x), v: logVolume(x.l) / x.st.trimp, note: x.l.name })), { fmt: v => fmtNum(v, 1), unit: "kg/pt" });
     drawLine($(`#hR-${key}`), xs.map(x => { const d = setEffort(x.l).map(e => e.drop).filter(v => v != null); return d.length ? { label: lab(x), v: d.reduce((a, b) => a + b, 0) / d.length, note: x.l.name } : null; }).filter(Boolean), { fmt: v => fmtNum(v, 1), unit: "bpm" });
   };
   return { html, bind };
@@ -792,22 +805,201 @@ function renderProgProgress(app, id) {
   h += `<p class="small muted">Formal reassessment and programme review every ${plural(p.reviewEvery || 4, "week")}. The next one is due ${fmtDate(rv.date)}.</p></div>`;
   app.innerHTML = h; ex.bind(); hs.bind(); rs.bind();
 }
+/* ---------------- BENCHMARKS + SCORES ---------------- */
+const BANDS = [["none", "No band", 1], ["light", "Light (least help)", .8], ["medium", "Medium", .6], ["heavy", "Heavy", .45], ["xheavy", "Extra heavy (most help)", .3]];
+const bandOf = k => BANDS.find(b => b[0] === k) || BANDS[0];
+const eqReps = (reps, band) => (reps || 0) * bandOf(band)[2];
+function ageNow() { const by = S.me && S.me.settings && S.me.settings.birthYear; return by ? new Date().getFullYear() - by : null; }
+function sexNow() { return S.me && S.me.settings && S.me.settings.sex; }
+/* Rough typical ranges by age and sex. [usual, good]: "usual" scores 50, "good" scores 80.
+   Sources in spirit: ACSM push-up norms, FitnessGram healthy zones for 10-17s, common resting heart rate charts,
+   and the clinical rule that a heart rate drop under 12 bpm in the first minute is poor. Estimates only. */
+function norm(measure, age, sex) {
+  const kid = age < 13, teen = age >= 13 && age < 18, m = sex === "m";
+  const pick = (k, t, a20, a30, a40, a50) => kid ? k : teen ? t : age < 30 ? a20 : age < 40 ? a30 : age < 50 ? a40 : a50;
+  switch (measure) {
+    case "pushups": return m ? pick([8, 18], [13, 26], [22, 35], [17, 29], [13, 22], [10, 20]) : pick([7, 15], [7, 15], [10, 20], [8, 18], [6, 15], [5, 12]);
+    case "plank": return m ? pick([40, 90], [45, 100], [60, 120], [60, 120], [50, 100], [45, 90]) : pick([40, 90], [40, 90], [50, 110], [50, 110], [45, 90], [40, 80]);
+    case "pullups": return m ? pick([1, 5], [2, 8], [5, 12], [5, 12], [3, 8], [2, 6]) : pick([1, 4], [1, 4], [1, 5], [1, 5], [1, 4], [0.5, 3]);
+    case "rhr": return m ? pick([80, 68], [76, 64], [72, 60], [73, 61], [74, 62], [74, 63]) : pick([82, 70], [78, 66], [74, 62], [74, 63], [75, 64], [76, 64]);
+    case "hrr": return [15, 30];
+  }
+  return null;
+}
+function measureScore(measure, value, age, sex) {
+  const n = norm(measure, age, sex); if (!n || value == null || isNaN(value)) return null;
+  const [usual, good] = n; const s = 50 + (value - usual) / (good - usual) * 30;
+  return Math.max(5, Math.min(100, Math.round(s)));
+}
+const MEASURES = [
+  { k: "pushups", name: "Push-ups", short: "", unit: "reps", up: true, scored: true },
+  { k: "plank", name: "Plank", short: "s", unit: "s", up: true, scored: true },
+  { k: "pullups", name: "Pull-ups*", short: "", unit: "equivalent reps", up: true, scored: true, dec: 1 },
+  { k: "rhr", name: "Resting HR", short: "", unit: "bpm", up: false, scored: true },
+  { k: "hrr", name: "HR recovery", short: "", unit: "bpm drop in 1 min", up: true, scored: true },
+  { k: "row10", name: "10-min row", short: "m", unit: "m", up: true, scored: false },
+  { k: "weight", name: "Weight", short: "kg", unit: "kg", up: null, scored: false, dec: 1 }
+];
+function benchValue(b, k) {
+  if (!b) return null;
+  if (k === "pullups") return b.pullups != null && b.pullups !== "" ? eqReps(+b.pullups, b.band) : null;
+  if (k === "hrr") return b.rowHrEnd > 0 && b.rowHr1 > 0 ? b.rowHrEnd - b.rowHr1 : null;
+  const v = b[k]; return v === "" || v == null || isNaN(+v) || +v <= 0 ? null : +v;
+}
+function benchLogs() { return S.logs.filter(l => l.kind === "bench" && l.status === "done").sort((a, b) => a.startedAt - b.startedAt); }
+function seriesFor(k) { return benchLogs().map(l => ({ t: l.startedAt, v: benchValue(l.bench, k), id: l.id })).filter(x => x.v != null); }
+function fitnessScore(upTo = Infinity) {
+  const age = ageNow(), sex = sexNow(); if (age == null || !sex) return { missing: true };
+  const parts = [];
+  MEASURES.filter(m => m.scored).forEach(m => { const s = seriesFor(m.k).filter(x => x.t <= upTo); if (!s.length) return; const v = s[s.length - 1].v; const sc = measureScore(m.k, v, age, sex); if (sc != null) parts.push({ m, v, sc, t: s[s.length - 1].t }); });
+  if (parts.length < 2) return { parts, score: null };
+  return { parts, score: Math.round(parts.reduce((a, p) => a + p.sc, 0) / parts.length) };
+}
+function strengthChange() { // average change across exercises, first session vs latest
+  const strength = S.logs.filter(l => (l.kind === "strength" || !l.kind) && l.status === "done").sort((a, b) => a.startedAt - b.startedAt);
+  const byEx = {};
+  strength.forEach(l => { const per = {}; (l.sets || []).forEach(s => { const v = s.measure === "secs" ? s.reps : s.measure === "band" ? eqReps(s.reps, s.band) : (e1rm(s.weight, s.reps) || s.reps); per[s.exName] = Math.max(per[s.exName] || 0, v); });
+    Object.entries(per).forEach(([n, v]) => { (byEx[n] = byEx[n] || []).push({ t: l.startedAt, v }); }); });
+  const ch = Object.values(byEx).filter(a => a.length >= 2 && a[0].v > 0).map(a => Math.max(-.5, Math.min(.5, a[a.length - 1].v / a[0].v - 1)));
+  return ch.length ? { change: ch.reduce((a, b) => a + b, 0) / ch.length, n: ch.length, since: strength[0].startedAt } : null;
+}
+function improvement() {
+  const items = [];
+  MEASURES.filter(m => m.up !== null).forEach(m => { const s = seriesFor(m.k); if (s.length < 2) return; const a = s[0].v, b = s[s.length - 1].v; if (!a) return;
+    const c = m.up ? b / a - 1 : a / b - 1; items.push({ name: m.name, change: Math.max(-.5, Math.min(.5, c)), since: s[0].t }); });
+  const sc = strengthChange(); if (sc) items.push({ name: `Strength (${plural(sc.n, "exercise")})`, change: sc.change, since: sc.since });
+  if (!items.length) return null;
+  return { items, overall: items.reduce((a, x) => a + x.change, 0) / items.length, since: Math.min(...items.map(x => x.since)) };
+}
+function nextBenchDate() {
+  const p = S.progs.find(x => !x.archived); if (p) return reviewInfo(p).date;
+  const b = benchLogs(); return b.length ? addDays(dayStart(b[b.length - 1].startedAt), 28) : null;
+}
+const pct = c => `${c >= 0 ? "+" : "−"}${fmtNum(Math.abs(c) * 100)}%`;
+
+function renderBench(app, arg) {
+  const edit = arg ? S.logs.find(l => l.id === arg && l.kind === "bench") : null;
+  const b = edit ? edit.bench : {}; const st = S.me.settings || {};
+  const v = k => b[k] != null && b[k] !== "" ? esc(b[k]) : "";
+  app.innerHTML = topBar(edit ? "Edit benchmarks" : "Benchmark tests", "#fitness", "Fill in the tests you did. Leave the rest blank.") + `<form class="stack" id="bf">
+    <label class="f">Date<input type="date" id="bDate" value="${dayKey(edit ? edit.startedAt : Date.now())}"></label>
+    <section class="card stack"><h3>Strength and endurance</h3>
+      <div class="row nowrap"><label class="f grow">Push-ups (max)<input id="b_pushups" inputmode="numeric" value="${v("pushups")}"></label><label class="f grow">Plank (seconds)<input id="b_plank" inputmode="numeric" value="${v("plank")}"></label></div>
+      <div class="row nowrap"><label class="f grow">Pull-ups (max)<input id="b_pullups" inputmode="numeric" value="${v("pullups")}"></label><label class="f grow">Band<select id="b_band">${BANDS.map(x => `<option value="${x[0]}" ${x[0] === (b.band || "none") ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select></label></div>
+      <details><summary>How to do these tests</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">
+        <li><b>Push-ups:</b> full push-ups, chest down to a fist's height from the floor. Count until your form breaks.</li>
+        <li><b>Plank:</b> on forearms, body straight. Stop when your hips sag or lift.</li>
+        <li><b>Pull-ups:</b> start from a dead hang, chin over the bar. Note the band you used: the app turns band-assisted reps into "equivalent" pull-ups.</li>
+        <li>Rest 3 minutes between tests. Do them fresh, at the start of a session.</li></ul></details></section>
+    <section class="card stack"><h3>Heart and lungs</h3>
+      <div class="row nowrap"><label class="f grow">10-min row (metres)<input id="b_row10" inputmode="numeric" value="${v("row10")}"></label></div>
+      <div class="row nowrap"><label class="f grow">HR at the end of the row<input id="b_rowHrEnd" inputmode="numeric" value="${v("rowHrEnd")}"></label><label class="f grow">HR 1 minute later<input id="b_rowHr1" inputmode="numeric" value="${v("rowHr1")}"></label></div>
+      <details><summary>How to do the row test</summary><p class="small" style="margin-top:6px">Warm up for 5 minutes, then row 10 minutes as far as you can at an even, hard pace. As you stop, read your heart rate on the watch, then sit still and read it again exactly 1 minute later. The drop shows how fast you recover. Use the same damper setting every time; the distance is for comparing with yourself, not with other rowers.</p></details>
+      <div class="row nowrap"><label class="f grow">Resting heart rate (bpm)<input id="b_rhr" inputmode="numeric" value="${v("rhr")}"></label><button type="button" id="rhrPaste" style="align-self:flex-end">Paste</button></div>
+      <details><summary>Get resting heart rate from your watch</summary><ol class="steps small"><li>New shortcut <code>Resting HR</code>: <b>Find Health Samples</b>, Type is <b>Resting Heart Rate</b>, last 7 days, Latest First, Limit 7.</li><li><b>Text</b>: insert <i>Health Samples</i> and choose <b>Value</b>.</li><li><b>Copy to Clipboard</b>, then <b>Show Alert</b> "Resting HR ready".</li><li>Run it, come back and tap <b>Paste</b>: the app uses the 7-day average.</li></ol></details></section>
+    ${st.trackWeight ? `<section class="card stack"><h3>Body</h3><label class="f">Weight (kg)<input id="b_weight" inputmode="decimal" value="${v("weight")}"></label></section>` : ""}
+    <button class="primary wide" type="submit">Save benchmarks</button>${edit ? `<button type="button" class="ghost danger" id="bDel">Delete this entry</button>` : ""}</form>`;
+  $("#rhrPaste").onclick = async () => {
+    try { const t = await navigator.clipboard.readText(); const nums = t.split(/\r?\n/).map(x => x.trim()).filter(x => /^\d+(\.\d+)?$/.test(x)).map(Number).filter(x => x >= 30 && x <= 130);
+      let vals = nums; if (!vals.length) vals = parseHr(t, 0, Infinity).kept.map(k => k[1]).filter(x => x <= 130);
+      if (!vals.length) return toast("No resting heart rate found on the clipboard.");
+      $("#b_rhr").value = Math.round(vals.reduce((a, x) => a + x, 0) / vals.length); toast(`Average of ${plural(vals.length, "day")}`);
+    } catch { toast("This phone didn't allow reading the clipboard. Type the number instead."); }
+  };
+  $("#bf").onsubmit = e => {
+    e.preventDefault(); const nb = {}; let any = false;
+    ["pushups", "plank", "pullups", "row10", "rowHrEnd", "rowHr1", "rhr", "weight"].forEach(k => { const el = $("#b_" + k); if (!el) return; const x = parseFloat(el.value); if (!isNaN(x) && x >= 0 && el.value !== "") { nb[k] = x; any = true; } });
+    if (nb.pullups != null) nb.band = $("#b_band").value;
+    if (!any) return toast("Fill in at least one test.");
+    const [y, m, d] = $("#bDate").value.split("-").map(Number); const t = new Date(y, m - 1, d, 12).getTime();
+    const log = edit || { id: uid(), kind: "bench", status: "done", name: "Benchmark tests", programmeId: "", sessionKey: "", week: 0, sets: [], exercises: [], hr: [], hrT0: 0, notes: "" };
+    log.startedAt = t; log.endedAt = t; log.bench = nb; saveLog(log); toast("Benchmarks saved"); location.hash = "fitness";
+  };
+  const del = $("#bDel"); if (del) confirmBtn(del, "Tap again to delete", () => { deleteLog(edit.id); location.hash = "fitness"; });
+}
+
+function scoreRing(score, label, sub, color) {
+  const r = 34, c = 2 * Math.PI * r, f = score == null ? 0 : Math.max(0, Math.min(100, score)) / 100;
+  return `<div class="stat" style="display:flex;gap:12px;align-items:center"><svg viewBox="0 0 80 80" width="76" height="76" aria-hidden="true" style="flex:none"><circle cx="40" cy="40" r="${r}" fill="none" stroke="var(--line)" stroke-width="8"/><circle cx="40" cy="40" r="${r}" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 40 40)"/><text x="40" y="47" text-anchor="middle" style="font-family:var(--display);font-size:24px;font-weight:700;fill:var(--ink)">${score == null ? "–" : score}</text></svg><div style="min-width:0"><div class="eyebrow">${label}</div>${sub}</div></div>`;
+}
+
 function renderFitness(app) {
-  const logs = S.logs.filter(l => l.status === "done");
-  let h = topBar("Fitness progress", null, "All programmes") + `<div class="stack">`;
-  if (!logs.length) { app.innerHTML = h + `<div class="card flat empty"><h3>Progress builds as you train</h3><p>After a few sessions you'll see strength, heart rate and rowing trends here.</p></div></div>`; return; }
-  const last28 = logs.filter(l => l.startedAt > Date.now() - 28 * DAY);
+  const done = S.logs.filter(l => l.status === "done"), sessions = done.filter(l => l.kind !== "bench");
+  const fs = fitnessScore(), imp = improvement(), bl = benchLogs();
+  const prevFs = bl.length >= 2 ? fitnessScore(bl[bl.length - 2].startedAt) : null;
+  const nb = nextBenchDate();
+  let h = topBar("Fitness", null, "Your progress across everything") + `<div class="stack">`;
+  if (fs.missing) h += `<a class="notice warn" href="#me" style="text-decoration:none;color:inherit">Add your <b>birth year</b> and <b>sex</b> under Me, so your fitness score can be compared with people of your age. →</a>`;
+  // two scores
+  const fsSub = fs.score == null ? `<p class="small muted">${fs.missing ? "Needs your age and sex." : "Record at least two benchmark tests to get a score."}</p>`
+    : `<p class="small">${fs.score >= 80 ? "Well above average" : fs.score >= 60 ? "Above average" : fs.score >= 45 ? "Around average" : "Below average"} for your age${prevFs && prevFs.score != null ? ` · <b style="color:${fs.score >= prevFs.score ? "var(--good)" : "var(--pulse)"}">${fs.score >= prevFs.score ? "▲" : "▼"} ${Math.abs(fs.score - prevFs.score)}</b> since last test` : ""}</p><p class="tiny muted">From ${plural(fs.parts.length, "test")}</p>`;
+  const impScore = imp ? Math.round(Math.max(0, Math.min(100, 50 + imp.overall * 100))) : null;
+  const impSub = imp ? `<p class="small"><b style="color:${imp.overall >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(imp.overall)}</b> since ${fmtShort(imp.since)}</p><p class="tiny muted">50 = no change</p>` : `<p class="small muted">Shows once you've repeated a test or an exercise.</p>`;
+  h += `<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">${scoreRing(fs.score, "Fitness score", fsSub, "var(--accent)")}${scoreRing(impScore, "Improvement", impSub, "var(--good)")}</div>`;
+  h += `<div class="row"><a class="btn primary" href="#bench">Record benchmark tests</a>${nb ? `<span class="small muted">Next tests due ${fmtDate(nb)}${S.progs.length ? ", at your programme review" : ""}.</span>` : ""}</div>`;
+  // breakdown
+  const age = ageNow(), sex = sexNow();
+  h += `<section class="card stack"><h3>Your tests</h3><div class="tablewrap"><table><thead><tr><th>Test</th><th class="r">Latest</th><th class="r">Usual</th><th class="r">Score</th><th class="r">Change</th></tr></thead><tbody>`;
+  MEASURES.forEach(m => {
+    if (m.k === "weight" && !(S.me.settings || {}).trackWeight) return;
+    const s = seriesFor(m.k); const last = s.length ? s[s.length - 1].v : null; const n = age != null && sex ? norm(m.k, age, sex) : null;
+    const sc = m.scored && last != null && age != null && sex ? measureScore(m.k, last, age, sex) : null;
+    const ch = s.length >= 2 && s[0].v ? (m.up === false ? s[0].v / last - 1 : last / s[0].v - 1) : null;
+    h += `<tr><td style="white-space:nowrap">${esc(m.name)}</td><td class="r">${last != null ? fmtNum(last, m.dec || 0) + (m.short ? `<span class="tiny muted"> ${m.short}</span>` : "") : "–"}</td><td class="r">${n ? (m.up === false ? `≤${n[0]}` : `${fmtNum(n[0], 1)}+`) : "–"}</td><td class="r">${sc != null ? sc : m.scored ? "–" : "<span class='tiny muted'>own</span>"}</td><td class="r">${ch != null && m.up !== null ? `<span style="color:${ch >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(ch)}</span>` : ch != null ? `${fmtNum(last - s[0].v, 1)}` : "–"}</td></tr>`;
+  });
+  h += `</tbody></table></div><p class="tiny muted">*Pull-ups are counted as equivalent unassisted reps, so band-assisted reps count for less. HR recovery is how far your heart rate drops in the minute after the row (bpm). Scores compare you with rough averages for your age and sex: 50 is about usual, 80 is good. They're estimates to track your own progress, not a medical assessment. The row and body weight only count towards improvement, because the rowing machine's distance isn't comparable with other machines.</p></section>`;
+  if (imp) h += `<section class="card stack"><h3>What's improved</h3><div class="list">${imp.items.map(x => `<div class="row between nowrap"><span>${esc(x.name)}</span><b style="color:${x.change >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(x.change)}</b></div>`).join("")}</div><p class="tiny muted">Each item compares your first result with your latest, capped at ±50% so one test can't swamp the rest. Strength uses your best set on each exercise from your training sessions.</p></section>`;
+  if (bl.length) h += `<section class="card stack"><h3>Benchmark history</h3><div class="list">${bl.slice().reverse().map(l => `<a class="row between nowrap" href="#bench-${esc(l.id)}" style="text-decoration:none;color:inherit;padding:6px 0;border-top:1px solid var(--line)"><span>${fmtDate(l.startedAt)}</span><span class="small muted">${MEASURES.filter(m => benchValue(l.bench, m.k) != null).map(m => m.name).join(", ")}</span></a>`).join("")}</div></section>`;
+  if (bl.length) h += `<section class="card stack"><h3>Test trends</h3><select id="trendPick" aria-label="Test">${MEASURES.filter(m => seriesFor(m.k).length).map(m => `<option value="${m.k}">${esc(m.name)}</option>`).join("")}</select><div class="chart" id="trendChart"></div></section>`;
+  // training trends
+  const last28 = sessions.filter(l => l.startedAt > Date.now() - 28 * DAY);
   const mins = last28.reduce((a, l) => a + ((l.endedAt || l.startedAt) - l.startedAt) / 60000, 0);
-  h += `<div class="stats"><div class="stat"><div class="eyebrow">Last 4 weeks</div><div class="v">${last28.length}<small> sessions</small></div></div><div class="stat"><div class="eyebrow">Time trained</div><div class="v">${fmtNum(mins / 60, 1)}<small> h</small></div></div><div class="stat"><div class="eyebrow">All time</div><div class="v">${logs.length}<small> sessions</small></div></div></div>`;
-  const ex = exerciseSection(logs.filter(l => l.kind !== "row"), "f"), hs = heartSection(logs, "f", targetForLog), rs = rowSection(logs, "f", targetForLog);
-  h += ex.html + hs.html + rs.html + `<p class="small muted">This is the first version of Fitness Progress. More measures (like resting heart rate and benchmark tests) can come next.</p></div>`;
-  app.innerHTML = h; ex.bind(); hs.bind(); rs.bind();
+  h += `<h2 style="margin-top:6px">Training</h2><div class="stats"><div class="stat"><div class="eyebrow">Last 4 weeks</div><div class="v">${last28.length}<small> sessions</small></div></div><div class="stat"><div class="eyebrow">Time trained</div><div class="v">${fmtNum(mins / 60, 1)}<small> h</small></div></div><div class="stat"><div class="eyebrow">All time</div><div class="v">${sessions.length}<small> sessions</small></div></div></div>`;
+  const ex = exerciseSection(sessions.filter(l => l.kind === "strength" || !l.kind), "f"), hs = heartSection(sessions, "f", targetForLog), rs = rowSection(sessions, "f", targetForLog), cs = cardioSection(sessions, "f");
+  h += ex.html + hs.html + rs.html + cs.html + `</div>`;
+  app.innerHTML = h; ex.bind(); hs.bind(); rs.bind(); cs.bind();
+  const tp = $("#trendPick");
+  if (tp) { const draw = () => { const m = MEASURES.find(x => x.k === tp.value); drawLine($("#trendChart"), seriesFor(m.k).map(x => ({ label: fmtShort(x.t), v: x.v })), { fmt: v => fmtNum(v, m.dec || 0), unit: m.unit, color: m.up === false ? "var(--pulse)" : "var(--accent)" }); }; tp.onchange = draw; draw(); }
+}
+
+/* ---------------- RUNS + OTHER WORKOUTS ---------------- */
+const CARDIO = ["Run", "Walk", "Cycle", "Swim", "Other"];
+function renderCardioForm(app) {
+  const d0 = new Date();
+  app.innerHTML = topBar("Log a workout", "#home", "Runs and anything not in your programme") + `<form class="stack" id="cf">
+    <label class="f">Type<select id="cType">${CARDIO.map(c => `<option>${c}</option>`).join("")}</select></label>
+    <label class="f">Name (optional)<input id="cName" placeholder="e.g. Runna: easy run"></label>
+    <div class="row nowrap"><label class="f grow">Date<input type="date" id="cDate" value="${dayKey(Date.now())}"></label><label class="f grow">Start time<input type="time" id="cTime" value="${String(d0.getHours()).padStart(2, "0")}:${String(d0.getMinutes()).padStart(2, "0")}"></label></div>
+    <div class="row nowrap"><label class="f grow">Minutes<input id="cMin" inputmode="numeric"></label><label class="f grow">Seconds<input id="cSec" inputmode="numeric" value="0"></label><label class="f grow">Distance (km)<input id="cKm" inputmode="decimal"></label></div>
+    <div class="row nowrap"><label class="f grow">Avg HR (optional)<input id="cHr" inputmode="numeric"></label></div>
+    <label class="f">Notes<textarea id="cNotes" style="font-family:var(--body);font-size:14px;min-height:60px"></textarea></label>
+    <button class="primary wide" type="submit">Save workout</button>
+    <p class="small muted">Copy the time and distance from your watch or Runna. You can add the full heart rate afterwards on the workout's page.</p></form>`;
+  $("#cf").onsubmit = e => {
+    e.preventDefault(); const secs = (parseInt($("#cMin").value) || 0) * 60 + (parseInt($("#cSec").value) || 0); if (!secs) return toast("Enter how long it took.");
+    const [y, m, d] = $("#cDate").value.split("-").map(Number), [hh, mm] = ($("#cTime").value || "12:00").split(":").map(Number); const start = new Date(y, m - 1, d, hh, mm).getTime();
+    const type = $("#cType").value;
+    const log = { id: uid(), kind: "cardio", status: "done", programmeId: "", planName: "", sessionKey: "", week: 0, name: $("#cName").value.trim() || type, startedAt: start, endedAt: start + secs * 1000, sets: [], exercises: [], hr: [], hrT0: 0, notes: $("#cNotes").value,
+      cardio: { type, seconds: secs, km: parseFloat($("#cKm").value) || 0, avgHr: parseFloat($("#cHr").value) || 0 } };
+    saveLog(log); toast("Workout saved"); location.hash = "log-" + log.id;
+  };
+}
+const paceKm = (secs, km) => km > 0 ? fmtDur(secs / km) : "–";
+function cardioSection(scopeLogs, key) {
+  const runs = scopeLogs.filter(l => l.kind === "cardio" && l.cardio).sort((a, b) => a.startedAt - b.startedAt);
+  if (!runs.length) return { html: "", bind() { } };
+  const html = `<section class="card stack"><h3>Runs and other workouts</h3><div class="tablewrap"><table><thead><tr><th>Date</th><th>Type</th><th class="r">Time</th><th class="r">km</th><th class="r">Pace /km</th><th class="r">Avg HR</th></tr></thead><tbody>${runs.slice().reverse().map(l => { const st = hrStats(l); return `<tr><td>${fmtShort(l.startedAt)}</td><td><a href="#log-${esc(l.id)}">${esc(l.cardio.type)}</a></td><td class="r">${fmtDur(l.cardio.seconds)}</td><td class="r">${fmtNum(l.cardio.km, 2)}</td><td class="r">${paceKm(l.cardio.seconds, l.cardio.km)}</td><td class="r">${fmtNum(st ? st.avg : l.cardio.avgHr)}</td></tr>`; }).join("")}</tbody></table></div>
+    <div><div class="eyebrow">Running pace (minutes per km, lower is faster)</div><div class="chart" id="cP-${key}"></div></div></section>`;
+  return { html, bind() { drawLine($(`#cP-${key}`), runs.filter(l => l.cardio.type === "Run" && l.cardio.km > 0).map(l => ({ label: fmtShort(l.startedAt), v: l.cardio.seconds / l.cardio.km / 60, note: `${fmtNum(l.cardio.km, 2)} km` })), { fmt: v => fmtDur(v * 60), unit: "/km", color: "var(--accent)" }); } };
 }
 
 /* ---------------- ME / SETTINGS ---------------- */
 function renderMe(app) {
   const st = S.me.settings || {};
   let h = topBar("Me", null, "Settings") + `<div class="stack">`;
+  h += `<section class="card stack"><h3>About you</h3><p class="small muted">Used only to compare your fitness score with people of your age and sex.</p>
+    <div class="row nowrap"><label class="f grow">Birth year<input id="sBy" inputmode="numeric" value="${st.birthYear || ""}" placeholder="e.g. 1985"></label><label class="f grow">Sex<select id="sSex"><option value="">Choose</option><option value="m" ${st.sex === "m" ? "selected" : ""}>Male</option><option value="f" ${st.sex === "f" ? "selected" : ""}>Female</option></select></label></div>
+    <label class="row nowrap small"><input type="checkbox" id="sW" ${st.trackWeight ? "checked" : ""} style="width:auto;min-height:0"> Track my body weight in benchmarks</label></section>`;
   h += `<section class="card stack"><h3>Heart rate</h3><p class="small muted">Your max heart rate sets the zones and effort points.</p>
     <div class="row nowrap"><label class="f grow">Max HR (bpm)<input id="sMax" inputmode="numeric" value="${st.maxHr || ""}" placeholder="${DEFAULT_MAX}"></label><label class="f grow">Resting HR (bpm)<input id="sRest" inputmode="numeric" value="${st.restHr || ""}" placeholder="optional"></label></div>
     <label class="f">Heart rate shortcut name (exactly as in the Shortcuts app)<input id="sShort" value="${esc(shortcutName())}" autocapitalize="off" autocorrect="off"></label>
@@ -817,7 +1009,8 @@ function renderMe(app) {
   h += `<div class="row"><a class="btn" href="#who">Switch person</a><button class="ghost danger" id="lock">Lock: sign out on this phone</button></div>`;
   h += `<p class="tiny muted">Set &amp; Pulse · data saved to the family's Supabase database.</p></div>`;
   app.innerHTML = h;
-  $("#sSave").onclick = () => { saveSettings({ ...st, maxHr: parseInt($("#sMax").value) || 0, restHr: parseInt($("#sRest").value) || 0, shortcutName: $("#sShort").value.trim() || "Workout HR" }); toast("Saved"); };
+  $("#sSave").onclick = () => { saveSettings({ ...st, maxHr: parseInt($("#sMax").value) || 0, restHr: parseInt($("#sRest").value) || 0, shortcutName: $("#sShort").value.trim() || "Workout HR", birthYear: (by => by > 1920 && by <= new Date().getFullYear() ? by : 0)(parseInt($("#sBy").value)), sex: $("#sSex").value, trackWeight: $("#sW").checked }); toast("Saved"); };
+  ["sBy", "sSex", "sW"].forEach(id => $("#" + id).onchange = () => $("#sSave").click());
   $("#pGo").onclick = async () => { const o = $("#pOld").value, n = $("#pNew").value; if (!/^\d{4}$/.test(n)) return toast("The new PIN must be 4 digits.");
     try { const ok = await api("fit_change_pin", { p_token: S.token, p_old: o, p_new: n }); toast(ok ? "PIN changed" : "Current PIN is wrong."); if (ok) { $("#pOld").value = ""; $("#pNew").value = ""; } } catch (e) { toast(e.offline ? "No connection." : e.message); } };
   $("#lock").onclick = async () => { try { await api("fit_logout", { p_token: S.token }); } catch { } signOutLocal(); };
@@ -852,7 +1045,7 @@ function renderEdit(app, id) {
         <label class="f">Week ${edWeek} total minutes<input class="wMin" inputmode="numeric" value="${wd.minutes || ""}"></label>`;
     } else {
       (s.exercises || []).forEach(ex => { const t = (wd.ex || {})[ex.id] || {};
-        h += `<div class="ed-ex" data-ex="${esc(ex.id)}"><div class="row nowrap"><input class="xName" value="${esc(ex.name)}" aria-label="Exercise"><select class="xMeas" style="width:auto" aria-label="Measure"><option value="reps" ${ex.measure !== "secs" ? "selected" : ""}>Reps</option><option value="secs" ${ex.measure === "secs" ? "selected" : ""}>Secs</option></select></div>
+        h += `<div class="ed-ex" data-ex="${esc(ex.id)}"><div class="row nowrap"><input class="xName" value="${esc(ex.name)}" aria-label="Exercise"><select class="xMeas" style="width:auto" aria-label="Measure"><option value="reps" ${ex.measure !== "secs" ? "selected" : ""}>Reps</option><option value="secs" ${ex.measure === "secs" ? "selected" : ""}>Secs</option><option value="band" ${ex.measure === "band" ? "selected" : ""}>Reps + band</option></select></div>
           <input class="xNote" value="${esc(ex.note || "")}" placeholder="Note (optional)" style="font-size:13px;min-height:34px">
           <div class="ed-nums"><label class="f">Sets<input class="xSets" inputmode="numeric" value="${t.sets || ""}"></label><label class="f">${ex.measure === "secs" ? "Secs" : "Reps"}<input class="xReps" inputmode="numeric" value="${t.reps || ""}"></label><label class="f">kg<input class="xW" inputmode="decimal" value="${t.weight || ""}"></label><label class="f">Rest s<input class="xRest" inputmode="numeric" value="${t.rest || ""}"></label><button class="ghost danger xDel" aria-label="Remove ${esc(ex.name)}">✕</button></div></div>`; });
       h += `<button class="ghost addEx" style="align-self:flex-start">+ Add exercise</button>`;
