@@ -649,7 +649,7 @@ function shortcutHelp() {
 
 /* ---------------- charts ---------------- */
 function frame(el, H) { return { W: Math.max(280, el.clientWidth || 320), H, m: { l: 36, r: 10, t: 10, b: 24 } }; }
-function ticks(min, max, n = 4) { const span = max - min || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))); const step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(s => s >= raw); const out = []; for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(+v.toFixed(6)); return out; }
+function ticks(min, max, n = 4) { if (min === max) { min -= 1; max += 1; } const span = max - min, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))); const step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(s => s >= raw); const a = Math.floor(min / step + 1e-9) * step, b = Math.ceil(max / step - 1e-9) * step, out = []; for (let v = a; v <= b + step / 1e6; v += step) out.push(+v.toFixed(6)); return out; }
 function hover(el, svg, pts, fmt) {
   const tip = document.createElement("div"); tip.className = "tip"; el.appendChild(tip);
   const cross = svg.querySelector(".cross"), dot = svg.querySelector(".hdot");
@@ -688,7 +688,7 @@ function drawLine(el, data, { fmt, unit, color = "var(--accent)" }) {
   if (!data.length) { el.innerHTML = `<p class="small muted">Not enough data yet.</p>`; return; }
   if (data.length === 1) { el.innerHTML = `<p class="small muted">One session so far (${esc(data[0].label)}): <b>${esc(fmt(data[0].v))}${unit ? " " + esc(unit) : ""}</b>. The trend line appears after the next one.</p>`; return; }
   const { W, H, m } = frame(el, 170); const vals = data.map(d => d.v); let lo = Math.min(...vals), hi = Math.max(...vals); if (lo === hi) { lo -= 1; hi += 1; }
-  const pad = (hi - lo) * .15, yt = ticks(lo - pad, hi + pad), y0 = yt[0], y1 = yt[yt.length - 1];
+  const pad = (hi - lo) * .15, yt = ticks(lo >= 0 ? Math.max(0, lo - pad) : lo - pad, hi + pad), y0 = yt[0], y1 = yt[yt.length - 1];
   const X = i => data.length === 1 ? (m.l + W - m.r) / 2 : m.l + i / (data.length - 1) * (W - m.l - m.r), Y = v => m.t + (1 - (v - y0) / (y1 - y0 || 1)) * (H - m.t - m.b);
   const pts = data.map((d, i) => ({ px: X(i), py: Y(d.v), d })), line = pts.map((p, i) => (i ? "L" : "M") + p.px.toFixed(1) + "," + p.py.toFixed(1)).join(""), every = Math.ceil(data.length / 5), last = pts[pts.length - 1];
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img"><g class="grid">${yt.map(v => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}"/>`).join("")}</g>${yt.map(v => `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${fmtNum(v, 1)}</text>`).join("")}
