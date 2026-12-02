@@ -255,7 +255,7 @@ function topBar(title, back, sub) {
     <span id="syncPill" class="pill warn" hidden></span>${me ? `<a class="me-chip" href="#me"><span class="av s c-${esc(me.colour || "blue")}">${esc(me.name[0])}</span>${esc(me.name)}</a>` : ""}</header>`;
 }
 async function render() {
-  clearInterval(restTick);
+  clearInterval(restTick); clearInterval(cdTimer); cdTimer = null;
   const app = $("#app"); const [view, arg] = parts();
   if (!API_OK) { app.innerHTML = `<div class="card stack"><h2>Not set up yet</h2><p class="muted">Add the Supabase address and key at the top of index.html.</p></div>`; return; }
   if (view === "who" || view === "pin" || !S.uidCur && !ls.get("current", null)) {
@@ -458,6 +458,7 @@ function renderLive(app) {
     <div class="row nowrap"><label class="f grow">Sets<input id="nxSets" inputmode="numeric" value="3"></label><label class="f grow">Reps<input id="nxReps" inputmode="numeric" value="10"></label><label class="f grow">kg<input id="nxW" inputmode="decimal" value="0"></label></div>
     <button id="nxGo">Add to this session</button></div></details>`;
   h += `<label class="f">Notes<textarea id="logNotes" style="font-family:var(--body);font-size:14px;min-height:70px" placeholder="How it felt, niggles, swaps">${esc(log.notes || "")}</textarea></label>`;
+  h += cooldownCard(log);
   h += `<button class="pulse wide" id="finish">Finish session</button><p class="small muted">After finishing, end the workout on your watch too, then add the heart rate.</p><button class="ghost danger" id="discard">Discard this session</button></div>`;
   app.innerHTML = h;
   $$("[data-adj]").forEach(b => b.onclick = () => { const [id, k, delta] = b.dataset.adj.split("|"); const inp = $(`#${k}-${CSS.escape(id)}`); let v = parseFloat(inp.value) || 0; v = Math.max(0, Math.round((v + parseFloat(delta)) * 100) / 100); inp.value = v; draft[id][k] = v; });
@@ -479,6 +480,43 @@ function renderLive(app) {
   confirmBtn($("#discard"), "Tap again to discard", () => { deleteLog(log.id); location.hash = "home"; });
   const tick = () => { const el = $("#elapsed"); if (el) el.textContent = fmtDur((Date.now() - log.startedAt) / 1000); const rb = $("#restbar"); if (!rb) return; const s = (Date.now() - Number(rb.dataset.t)) / 1000, rest = Number(rb.dataset.rest); $("#restclock").textContent = fmtDur(s); rb.classList.toggle("over", rest > 0 && s > rest); };
   tick(); restTick = setInterval(tick, 1000);
+  bindCooldown(log);
+}
+
+/* ---------------- COOL-DOWN ---------------- */
+const STRETCHES = [
+  { id: "ham", name: "Hamstrings", how: "Sit with legs straight and reach towards your toes. Keep your back long.", sides: 1 },
+  { id: "hipflex", name: "Hip flexors", how: "Half-kneeling lunge. Tuck your hips under and shift gently forward.", sides: 2 },
+  { id: "glute", name: "Glutes (figure-four)", how: "On your back, cross one ankle over the other knee and pull that leg towards you.", sides: 2 },
+  { id: "quad", name: "Quads", how: "Stand tall, hold your ankle behind you, knees together. Hold the rack for balance.", sides: 2 },
+  { id: "chest", name: "Chest and shoulders (doorway)", how: "Forearms on a doorframe at shoulder height, step through until the chest opens.", sides: 1 },
+  { id: "back", name: "Upper back (child's pose)", how: "Kneel, sit back towards your heels and reach your arms forward.", sides: 1 }
+];
+const CD_SECS = 30;
+let cdTimer = null, cdAudio = null;
+function cdSteps() { const out = []; STRETCHES.forEach(s => { if (s.sides === 2) { out.push({ s, side: "Left side" }); out.push({ s, side: "Right side" }); } else out.push({ s, side: "" }); }); return out; }
+function cooldownCard(log) {
+  const done = (log.cooldown && log.cooldown.done) || [];
+  const total = cdSteps().length * CD_SECS;
+  return `<section class="card stack" id="cdCard"><div class="row between"><h3>Cool-down stretches</h3><span class="pill num" id="cdCount">${done.length}/${STRETCHES.length}</span></div>
+    <p class="small muted">30 seconds each, both sides where it says so: about ${Math.round(total / 60)} minutes. Gentle stretch only, never pain. Skip any stretch that hurts a joint.</p>
+    <div id="cdNow" class="stack tight" hidden><div class="eyebrow" id="cdSide"></div><h2 id="cdName"></h2><p class="small" id="cdHow"></p><div class="row between nowrap"><span class="num" id="cdClock" style="font-size:40px;font-family:var(--mono)">0:30</span><div class="row nowrap"><button id="cdPause">Pause</button><button id="cdSkip">Skip</button></div></div><div class="bar"><i id="cdBar" style="width:0%"></i></div></div>
+    <div class="list" id="cdList">${STRETCHES.map(s => `<label class="row nowrap small" style="gap:10px;align-items:flex-start"><input type="checkbox" data-cd="${s.id}" ${done.includes(s.id) ? "checked" : ""} style="width:auto;min-height:0;margin-top:3px"><span><b>${esc(s.name)}</b>${s.sides === 2 ? " · each side" : ""}<br><span class="muted">${esc(s.how)}</span></span></label>`).join("")}</div>
+    <button class="primary wide" id="cdStart">${done.length ? "Restart cool-down timer" : "Start cool-down timer"}</button></section>`;
+}
+function cdBeep() { try { cdAudio = cdAudio || new (window.AudioContext || window.webkitAudioContext)(); const o = cdAudio.createOscillator(), g = cdAudio.createGain(); o.frequency.value = 880; g.gain.value = .15; o.connect(g); g.connect(cdAudio.destination); o.start(); o.stop(cdAudio.currentTime + .25); } catch { } try { navigator.vibrate && navigator.vibrate(200); } catch { } }
+function bindCooldown(log) {
+  const mark = (id, on) => { log.cooldown = log.cooldown || { done: [] }; const d = new Set(log.cooldown.done); on ? d.add(id) : d.delete(id); log.cooldown.done = STRETCHES.map(s => s.id).filter(x => d.has(x)); saveLog(log);
+    const c = $("#cdCount"); if (c) c.textContent = `${log.cooldown.done.length}/${STRETCHES.length}`; const box = $(`[data-cd="${id}"]`); if (box) box.checked = on; };
+  $$("[data-cd]").forEach(b => b.onchange = () => mark(b.dataset.cd, b.checked));
+  const steps = cdSteps(); let i = 0, left = CD_SECS, paused = false;
+  const show = () => { const st = steps[i]; $("#cdNow").hidden = false; $("#cdName").textContent = st.s.name; $("#cdSide").textContent = `${i + 1} of ${steps.length}${st.side ? " · " + st.side : ""}`; $("#cdHow").textContent = st.s.how; $("#cdClock").textContent = fmtDur(left); $("#cdBar").style.width = `${(CD_SECS - left) / CD_SECS * 100}%`; };
+  const finish = () => { clearInterval(cdTimer); cdTimer = null; $("#cdNow").hidden = true; $("#cdStart").textContent = "Cool-down done ✓"; toast("Cool-down done. Tap Finish session."); };
+  const next = () => { const st = steps[i]; if (!st.side || st.side === "Right side") mark(st.s.id, true); i++; left = CD_SECS; cdBeep(); if (i >= steps.length) return finish(); show(); };
+  $("#cdStart").onclick = () => { clearInterval(cdTimer); i = 0; left = CD_SECS; paused = false; $("#cdPause").textContent = "Pause"; cdBeep(); requestWake(); show();
+    cdTimer = setInterval(() => { if (paused) return; left--; if (left <= 0) next(); else show(); }, 1000); };
+  $("#cdPause").onclick = () => { paused = !paused; $("#cdPause").textContent = paused ? "Resume" : "Pause"; };
+  $("#cdSkip").onclick = () => { left = CD_SECS; i++; if (i >= steps.length) { clearInterval(cdTimer); cdTimer = null; $("#cdNow").hidden = true; return; } show(); };
 }
 
 /* ---------------- ROW FORM ---------------- */
@@ -528,7 +566,7 @@ function importData(obj) {
     if (S.logs.find(l => l.id === id)) { out.skipped++; return; }
     const m = matchRow(r);
     const log = { id, kind: "row", status: "done", programmeId: m ? m.p.id : "", planName: m ? m.p.name : "", sessionKey: m ? m.s.key : "", week: m ? m.w : 0, name: m ? m.s.name : (r.title || "Row"), startedAt: r.startedAt, endedAt: r.startedAt + r.seconds * 1000, sets: [], exercises: [], hrT0: r.startedAt, hr: r.hr || [], notes: "",
-      row: { source: r.source || "Ergzone", extId: r.extId, title: r.title, distance: r.distance, seconds: r.seconds, avgSpm: r.avgSpm, avgHr: r.avgHr, maxHr: r.maxHr, calories: r.calories, spm: r.spm || [], dist: r.dist || [] } };
+      row: { source: r.source || "Ergzone", extId: r.extId, title: r.title, distance: r.distance, seconds: r.seconds, avgSpm: r.avgSpm, avgHr: r.avgHr, maxHr: r.maxHr, calories: r.calories, spm: r.spm || [], dist: r.dist || [], rests: r.rests || [] } };
     saveLog(log); out.rows.push(log);
   });
   return out;
@@ -542,7 +580,7 @@ function renderImport(app) {
   const run = text => {
     try {
       const r = importData(JSON.parse(text));
-      $("#impOut").innerHTML = `<div class="card stack"><h3>Imported</h3>${r.progs.map(p => `<a href="#prog-${esc(p.id)}">Programme: ${esc(p.name)}</a>`).join("")}${r.rows.map(l => `<a href="#log-${esc(l.id)}">${esc(l.name)} · ${fmtDate(l.startedAt)}${l.week ? " · Week " + l.week : " · not matched to a programme"}</a>`).join("")}${r.skipped ? `<p class="small muted">${plural(r.skipped, "row")} already in your log, skipped.</p>` : ""}${!r.rows.length && !r.progs.length && !r.skipped ? "<p>Nothing to import in that file.</p>" : ""}</div>`;
+      $("#impOut").innerHTML = `<div class="card stack"><h3>Imported</h3>${r.progs.map(p => `<a href="#prog-${esc(p.id)}">Programme: ${esc(p.name)}</a>`).join("")}${r.rows.map(l => { const rr = rowRecovery(l); return `<a href="#log-${esc(l.id)}">${esc(l.name)} · ${fmtDate(l.startedAt)}${l.week ? " · Week " + l.week : " · not matched to a programme"}</a>${rr ? `<p class="small">Heart rate recovery: −${fmtNum(rr.d1)} bpm after 1 min${rr.d3 != null ? `, −${fmtNum(rr.d3)} after 3 min` : ""}. Added to your Fitness benchmarks.</p>` : ""}`; }).join("")}${r.skipped ? `<p class="small muted">${plural(r.skipped, "row")} already in your log, skipped.</p>` : ""}${!r.rows.length && !r.progs.length && !r.skipped ? "<p>Nothing to import in that file.</p>" : ""}</div>`;
     } catch (e) { $("#impOut").innerHTML = `<div class="notice warn">${esc(e.message.startsWith("Unexpected") ? "That file couldn't be read. Make sure it's the whole file from Claude." : e.message)}</div>`; }
   };
   $("#impFile").onchange = e => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => run(String(rd.result)); rd.readAsText(f); };
@@ -572,6 +610,8 @@ function renderLog(app, id) {
       <div class="stat"><div class="eyebrow">Max HR</div><div class="v">${fmtNum(st ? st.peak : row.maxHr)}<small> bpm</small></div></div>
       ${st && st.inTarget != null ? `<div class="stat"><div class="eyebrow">In target</div><div class="v">${fmtNum(st.inTarget * 100)}<small>%</small></div><div class="tiny muted">${target[0]}–${target[1]} bpm</div></div>` : ""}
       ${st ? `<div class="stat"><div class="eyebrow">Effort</div><div class="v">${fmtNum(st.trimp)}<small> pts</small></div></div>` : ""}</div>`;
+    const rr = rowRecovery(log);
+    if (rr) h += `<section class="card stack"><h3>Recovery after the last hard effort</h3><div class="stats"><div class="stat"><div class="eyebrow">At the end</div><div class="v">${fmtNum(rr.start)}<small> bpm</small></div></div><div class="stat"><div class="eyebrow">After 1 min</div><div class="v" style="color:var(--good)">−${fmtNum(rr.d1)}<small> bpm</small></div></div>${rr.d3 != null ? `<div class="stat"><div class="eyebrow">After 3 min</div><div class="v" style="color:var(--good)">−${fmtNum(rr.d3)}<small> bpm</small></div></div>` : ""}</div><p class="small muted">The 1-minute drop goes into your heart rate recovery benchmark on the Fitness tab. A bigger drop means a fitter heart: 12 or more is normal, 20+ good, 30+ excellent.</p></section>`;
     if (row.distance && row.seconds) h += `<p class="small muted">Average split ${pace500(row.seconds, row.distance)} /500 m${row.source ? ` · from ${esc(row.source === "manual" ? "typed in" : row.source)}` : ""}. The Merach's distance and watts may read inaccurately, so go by heart rate and effort.</p>`;
   } else {
     h += `<div class="stats">
@@ -589,6 +629,7 @@ function renderLog(app, id) {
       ${S.me.settings && S.me.settings.maxHr ? "" : `<p class="small muted">Zones use a default max heart rate of ${DEFAULT_MAX}. Set yours under Me.</p>`}
       <p class="small muted">Effort points = minutes in each zone × the zone number, added up. Higher means a harder session for your heart.</p></section>`;
   }
+  if (log.kind === "strength" || (!log.kind && (log.sets || []).length)) { const n = ((log.cooldown && log.cooldown.done) || []).length; h += `<p class="small ${n === STRETCHES.length ? "" : "muted"}">Cool-down stretches: ${n} of ${STRETCHES.length}${n === STRETCHES.length ? " ✓" : ""}</p>`; }
   const eff = setEffort(log);
   if (eff.length) {
     const counts = {};
@@ -847,7 +888,35 @@ function benchValue(b, k) {
   const v = b[k]; return v === "" || v == null || isNaN(+v) || +v <= 0 ? null : +v;
 }
 function benchLogs() { return S.logs.filter(l => l.kind === "bench" && l.status === "done").sort((a, b) => a.startedAt - b.startedAt); }
-function seriesFor(k) { return benchLogs().map(l => ({ t: l.startedAt, v: benchValue(l.bench, k), id: l.id })).filter(x => x.v != null); }
+function seriesFor(k) {
+  const out = benchLogs().map(l => ({ t: l.startedAt, v: benchValue(l.bench, k), id: l.id })).filter(x => x.v != null);
+  if (k === "hrr") S.logs.filter(l => l.kind === "row" && l.status === "done").forEach(l => { const r = rowRecovery(l); if (r && r.d1 != null) out.push({ t: l.startedAt, v: r.d1, id: l.id, row: true }); });
+  return out.sort((a, b) => a.t - b.t);
+}
+/* Heart rate recovery after the last hard effort of a row: uses the rest periods Ergzone marks,
+   or, failing that, the end of the last hard stretch (24 spm or more). Needs 3 minutes of data after it. */
+function rowRecovery(log) {
+  const row = log.row; if (!row) return null;
+  const hr = hrSeries(log); if (hr.length < 10) return null;
+  let startSec = null;
+  const rests = (row.rests || []).filter(r => r[1] - r[0] >= 150);
+  if (rests.length) startSec = rests[rests.length - 1][0];
+  else if (row.spm && row.spm.length > 4) {
+    const sp = []; for (let i = 0; i + 1 < row.spm.length; i += 2) sp.push([row.spm[i], row.spm[i + 1]]);
+    const hard = sp.filter(x => x[1] >= 24); if (!hard.length) return null;
+    const lastHard = hard[hard.length - 1][0];
+    const after = sp.filter(x => x[0] > lastHard && x[0] <= lastHard + 180);
+    if (!after.length || after[after.length - 1][0] < lastHard + 170) return null;
+    startSec = lastHard + 5;
+  }
+  if (startSec == null) return null;
+  const at = log.startedAt + startSec * 1000;
+  const near = (t, gap) => { let best = null, bd = Infinity; for (const [ts, b] of hr) { const d = Math.abs(ts - t); if (d < bd) { bd = d; best = b; } } return bd <= gap ? best : null; };
+  let peak = null; for (const [ts, b] of hr) if (ts >= at - 15000 && ts <= at + 5000 && (peak == null || b > peak)) peak = b;
+  const h1 = near(at + 60000, 10000), h3 = near(at + 180000, 15000);
+  if (peak == null || h1 == null) return null;
+  return { at, start: peak, h1, h3, d1: peak - h1, d3: h3 != null ? peak - h3 : null };
+}
 function fitnessScore(upTo = Infinity) {
   const age = ageNow(), sex = sexNow(); if (age == null || !sex) return { missing: true };
   const parts = [];
@@ -947,7 +1016,7 @@ function renderFitness(app) {
     const ch = s.length >= 2 && s[0].v ? (m.up === false ? s[0].v / last - 1 : last / s[0].v - 1) : null;
     h += `<tr><td style="white-space:nowrap">${esc(m.name)}</td><td class="r">${last != null ? fmtNum(last, m.dec || 0) + (m.short ? `<span class="tiny muted"> ${m.short}</span>` : "") : "–"}</td><td class="r">${n ? (m.up === false ? `≤${n[0]}` : `${fmtNum(n[0], 1)}+`) : "–"}</td><td class="r">${sc != null ? sc : m.scored ? "–" : "<span class='tiny muted'>own</span>"}</td><td class="r">${ch != null && m.up !== null ? `<span style="color:${ch >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(ch)}</span>` : ch != null ? `${fmtNum(last - s[0].v, 1)}` : "–"}</td></tr>`;
   });
-  h += `</tbody></table></div><p class="tiny muted">*Pull-ups are counted as equivalent unassisted reps, so band-assisted reps count for less. HR recovery is how far your heart rate drops in the minute after the row (bpm). Scores compare you with rough averages for your age and sex: 50 is about usual, 80 is good. They're estimates to track your own progress, not a medical assessment. The row and body weight only count towards improvement, because the rowing machine's distance isn't comparable with other machines.</p></section>`;
+  h += `</tbody></table></div><p class="tiny muted">*Pull-ups are counted as equivalent unassisted reps, so band-assisted reps count for less. HR recovery is how far your heart rate drops in the minute after your last hard effort (bpm); it fills in automatically from imported rows with hard efforts, like Row B. Scores compare you with rough averages for your age and sex: 50 is about usual, 80 is good. They're estimates to track your own progress, not a medical assessment. The row and body weight only count towards improvement, because the rowing machine's distance isn't comparable with other machines.</p></section>`;
   if (imp) h += `<section class="card stack"><h3>What's improved</h3><div class="list">${imp.items.map(x => `<div class="row between nowrap"><span>${esc(x.name)}</span><b style="color:${x.change >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(x.change)}</b></div>`).join("")}</div><p class="tiny muted">Each item compares your first result with your latest, capped at ±50% so one test can't swamp the rest. Strength uses your best set on each exercise from your training sessions.</p></section>`;
   if (bl.length) h += `<section class="card stack"><h3>Benchmark history</h3><div class="list">${bl.slice().reverse().map(l => `<a class="row between nowrap" href="#bench-${esc(l.id)}" style="text-decoration:none;color:inherit;padding:6px 0;border-top:1px solid var(--line)"><span>${fmtDate(l.startedAt)}</span><span class="small muted">${MEASURES.filter(m => benchValue(l.bench, m.k) != null).map(m => m.name).join(", ")}</span></a>`).join("")}</div></section>`;
   if (bl.length) h += `<section class="card stack"><h3>Test trends</h3><select id="trendPick" aria-label="Test">${MEASURES.filter(m => seriesFor(m.k).length).map(m => `<option value="${m.k}">${esc(m.name)}</option>`).join("")}</select><div class="chart" id="trendChart"></div></section>`;
