@@ -611,7 +611,7 @@ function renderLog(app, id) {
       ${st && st.inTarget != null ? `<div class="stat"><div class="eyebrow">In target</div><div class="v">${fmtNum(st.inTarget * 100)}<small>%</small></div><div class="tiny muted">${target[0]}–${target[1]} bpm</div></div>` : ""}
       ${st ? `<div class="stat"><div class="eyebrow">Effort</div><div class="v">${fmtNum(st.trimp)}<small> pts</small></div></div>` : ""}</div>`;
     const rr = rowRecovery(log);
-    if (rr) h += `<section class="card stack"><h3>Recovery after the last hard effort</h3><div class="stats"><div class="stat"><div class="eyebrow">At the end</div><div class="v">${fmtNum(rr.start)}<small> bpm</small></div></div><div class="stat"><div class="eyebrow">After 1 min</div><div class="v" style="color:var(--good)">−${fmtNum(rr.d1)}<small> bpm</small></div></div>${rr.d3 != null ? `<div class="stat"><div class="eyebrow">After 3 min</div><div class="v" style="color:var(--good)">−${fmtNum(rr.d3)}<small> bpm</small></div></div>` : ""}</div><p class="small muted">The 1-minute drop goes into your heart rate recovery benchmark on the Fitness tab. A bigger drop means a fitter heart: 12 or more is normal, 20+ good, 30+ excellent.</p></section>`;
+    if (rr) h += `<section class="card stack"><h3>Recovery after the last hard effort</h3><div class="stats"><div class="stat"><div class="eyebrow">At the end</div><div class="v">${fmtNum(rr.start)}<small> bpm</small></div></div><div class="stat"><div class="eyebrow">After 1 min</div><div class="v" style="color:var(--good)">−${fmtNum(rr.d1)}<small> bpm</small></div></div>${rr.d3 != null ? `<div class="stat"><div class="eyebrow">After 3 min</div><div class="v" style="color:var(--good)">−${fmtNum(rr.d3)}<small> bpm</small></div></div>` : ""}</div>${rr.restLen && rr.restLen < 175 && rr.d3 != null ? `<p class="small muted">This row's last rest was ${fmtDur(rr.restLen)}, so the 3-minute figure includes easy rowing after it. Set the last rest to 3:00 in Ergzone for a true 3-minute reading.</p>` : ""}<p class="small muted">The 1-minute drop goes into your heart rate recovery benchmark on the Fitness tab. A bigger drop means a fitter heart: 12 or more is normal, 20+ good, 30+ excellent.</p></section>`;
     if (row.distance && row.seconds) h += `<p class="small muted">Average split ${pace500(row.seconds, row.distance)} /500 m${row.source ? ` · from ${esc(row.source === "manual" ? "typed in" : row.source)}` : ""}. The Merach's distance and watts may read inaccurately, so go by heart rate and effort.</p>`;
   } else {
     h += `<div class="stats">
@@ -899,8 +899,8 @@ function rowRecovery(log) {
   const row = log.row; if (!row) return null;
   const hr = hrSeries(log); if (hr.length < 10) return null;
   let startSec = null;
-  const rests = (row.rests || []).filter(r => r[1] - r[0] >= 150);
-  if (rests.length) startSec = rests[rests.length - 1][0];
+  const rests = (row.rests || []).filter(r => r[1] - r[0] >= 50); let restLen = null;
+  if (rests.length) { const last = rests[rests.length - 1]; startSec = last[0]; restLen = last[1] - last[0] + 1; }
   else if (row.spm && row.spm.length > 4) {
     const sp = []; for (let i = 0; i + 1 < row.spm.length; i += 2) sp.push([row.spm[i], row.spm[i + 1]]);
     const hard = sp.filter(x => x[1] >= 24); if (!hard.length) return null;
@@ -915,7 +915,7 @@ function rowRecovery(log) {
   let peak = null; for (const [ts, b] of hr) if (ts >= at - 15000 && ts <= at + 5000 && (peak == null || b > peak)) peak = b;
   const h1 = near(at + 60000, 10000), h3 = near(at + 180000, 15000);
   if (peak == null || h1 == null) return null;
-  return { at, start: peak, h1, h3, d1: peak - h1, d3: h3 != null ? peak - h3 : null };
+  return { at, start: peak, h1, h3, d1: peak - h1, d3: h3 != null ? peak - h3 : null, restLen };
 }
 function fitnessScore(upTo = Infinity) {
   const age = ageNow(), sex = sexNow(); if (age == null || !sex) return { missing: true };
