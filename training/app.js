@@ -273,9 +273,9 @@ async function render() {
     if (!S.me) return;
   }
   $("#tabs").hidden = false;
-  const views = { body: renderBodyForm, bench: renderBench, cardio: renderCardioForm, home: renderHome, prog: renderProg, sess: renderSessPreview, live: renderLive, log: renderLog, history: renderHistory, fitness: renderFitness, pprog: renderProgProgress, me: renderMe, edit: renderEdit, rowform: renderRowForm, import: renderImport };
+  const views = { review: renderReview, pain: renderPainForm, body: renderBodyForm, bench: renderBench, cardio: renderCardioForm, home: renderHome, prog: renderProg, sess: renderSessPreview, live: renderLive, log: renderLog, history: renderHistory, fitness: renderFitness, pprog: renderProgProgress, me: renderMe, edit: renderEdit, rowform: renderRowForm, import: renderImport };
   const fn = views[view] || renderHome;
-  setTab({ body: "fitness", bench: "fitness", cardio: "home", home: "home", prog: "home", sess: "home", live: "home", pprog: "home", edit: "home", rowform: "home", import: "home", history: "history", log: "history", fitness: "fitness", me: "me" }[view] || "home");
+  setTab({ review: "home", pain: "fitness", body: "fitness", bench: "fitness", cardio: "home", home: "home", prog: "home", sess: "home", live: "home", pprog: "home", edit: "home", rowform: "home", import: "home", history: "history", log: "history", fitness: "fitness", me: "me" }[view] || "home");
   fn(app, arg);
   syncPill();
 }
@@ -338,6 +338,7 @@ function renderHome(app) {
   let h = topBar(`Hi, ${S.me.name}`, null, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })) + `<div class="stack">`;
   if (S.me.isAdmin) { const lb = (S.me.settings || {}).lastBackup; if (!lb || Date.now() - lb > 30 * DAY) h += `<a class="notice warn" href="#me" style="text-decoration:none;color:inherit">${lb ? "It's been over a month since the last family backup." : "The family's data hasn't been backed up yet."} <b>Back up now →</b></a>`; }
   syncUpcoming();
+  newBadges().forEach(b => h += `<a class="notice" href="#fitness" style="text-decoration:none;color:inherit;display:flex;gap:10px;align-items:center"><span style="font-size:26px">${b.icon}</span><span><b>New badge: ${esc(b.name)}</b><br><span class="small">${esc(b.how)}</span></span></a>`);
   if (isAdult()) h += morningCard(morningStatus(), false);
   if (live) h += `<a class="card link sess hi" href="#live"><span class="kind">${ICON.strength}</span><div class="meta grow"><div class="eyebrow">In progress since ${fmtTime(live.startedAt)}</div><h3>${esc(live.name)}</h3></div><span class="btn primary">Continue</span></a>`;
   const active = S.progs.filter(p => !p.archived);
@@ -349,13 +350,15 @@ function renderHome(app) {
       const w = progWeek(p), c = progCounts(p), rv = reviewInfo(p);
       const wtxt = w < 1 ? "Not started" : w > (p.weeks || 4) ? "Finished" : `Week ${w} of ${p.weeks || 4}${weekLabel(p, w) ? " · " + weekLabel(p, w) : ""}`;
       h += `<a class="card link stack tight" href="#prog-${esc(p.id)}"><div class="row between nowrap"><h3>${esc(p.name)}</h3><span class="pill">Review in ${plural(rv.days, "day")}</span></div><p class="small muted">${esc(wtxt)} · ${c.allDone} of ${c.total} sessions done</p><div class="bar"><i style="width:${Math.min(100, c.allDone / Math.max(1, c.total) * 100)}%"></i></div></a>`;
+      const since = Math.round((dayStart(Date.now()) - progStart(p)) / DAY), every = (p.reviewEvery || 4) * 7;
+      if (w >= 1 && (rv.days <= 3 || (since >= every && since % every < 3) || w > (p.weeks || 4))) h += `<a class="btn primary wide" href="#review-${esc(p.id)}">Review report: ${esc(p.name)}</a>`;
     });
     h += `</section>`;
   } else {
     h += `<div class="card flat empty stack"><h3>No programme yet</h3><p>Create your own, or import one Tiago or Claude has made for you.</p></div>`;
   }
   h += `<div class="row"><a class="btn" href="#edit-new">+ New programme</a><a class="btn" href="#import">Import a file</a><a class="btn ghost" href="#sess-free">Free session</a></div>
-    <div class="row">${(S.me.settings || {}).icuKey ? `<button id="homeIcu">Get runs from Intervals.icu</button>` : ""}<a class="btn" href="#cardio">Log a run or other workout</a><a class="btn" href="#bench">Record benchmark tests</a></div></div>`;
+    <div class="row">${(S.me.settings || {}).icuKey ? `<button id="homeIcu">Get runs from Intervals.icu</button>` : ""}<a class="btn" href="#cardio">Log a run or other workout</a><a class="btn" href="#bench">Record benchmark tests</a><a class="btn" href="#pain">Log a niggle</a></div></div>`;
   app.innerHTML = h;
   const hi = $("#homeIcu"); if (hi) hi.onclick = () => icuSync(hi);
 }
@@ -390,6 +393,21 @@ function renderProg(app, id) {
 }
 
 /* ---------------- SESSION PREVIEW (+ Start) ---------------- */
+/* What to aim for this time, from the last time this exercise was done. Double progression:
+   once every set reaches the top of the rep range, go up a step; otherwise stay and add reps. */
+function suggestFor(ex, prev) {
+  if (!prev || !prev.sets.length) return null;
+  const top = +ex.reps || 0, n = Math.max(1, +ex.sets || prev.sets.length), ps = prev.sets;
+  const allTop = top > 0 && ps.length >= n && ps.every(x => x.reps >= top);
+  if (ex.measure === "band") { const last = ps[ps.length - 1], i = BANDS.findIndex(b => b[0] === (last.band || "medium"));
+    if (allTop && i > 0) return { band: BANDS[i - 1][0], text: `You hit ${top} on every set last time: try the ${BANDS[i - 1][1].split(" (")[0].toLowerCase()} ${BANDS[i - 1][0] === "none" ? "(no band)" : "band"}.` };
+    return allTop ? { text: "Every set at the top of the range with no band: add a slow 3-second lowering." } : { band: last.band, text: `Same band as last time; aim for ${top} on every set.` }; }
+  if (ex.measure === "secs") return allTop ? { reps: top + 5, text: `You held ${top} s on every set: try ${top + 5} s.` } : null;
+  const w = Math.max(...ps.map(x => x.weight || 0));
+  if (!(w > 0)) return allTop ? { text: `You hit ${top} on every set last time: add 2 reps, or slow the lowering to 3 seconds.` } : null;
+  if (allTop) { const step = w >= 10 ? 2.5 : 1, nw = Math.round((w + step) * 10) / 10; return { weight: nw, text: `You hit ${top} reps on every set at ${fmtNum(w, 2)} kg: try ${fmtNum(nw, 2)} kg. Drop back if your form slips.` }; }
+  return { weight: w, text: `Stay at ${fmtNum(w, 2)} kg until every set reaches ${top} reps.` };
+}
 function lastFor(name, excludeId) {
   for (const l of S.logs) { if (l.id === excludeId || l.status === "active") continue; const sets = (l.sets || []).filter(s => s.exName === name); if (sets.length) return { log: l, sets }; }
   return null;
@@ -455,12 +473,12 @@ function renderLive(app) {
   if (lastSet) { const ex = (log.exercises || []).find(e => e.id === lastSet.exId); const rest = ex && ex.rest ? ex.rest : 0;
     h += `<div class="restbar" id="restbar" data-t="${lastSet.t}" data-rest="${rest}"><div><div class="small">Rest${rest ? ` · target ${fmtDur(rest)}` : ""}</div><div class="clock" id="restclock">0:00</div></div><div class="small" style="text-align:right">Last: ${esc(lastSet.exName)}<br>${esc(setText(lastSet))}</div></div>`; }
   (log.exercises || []).forEach(ex => {
-    const mine = sets.filter(s => s.exId === ex.id), prev = lastFor(ex.name, log.id);
-    const lastBand = mine.length ? mine[mine.length - 1].band : prev ? prev.sets[prev.sets.length - 1].band : null;
-    const d = draft[ex.id] || { b: lastBand || "medium", w: mine.length ? mine[mine.length - 1].weight : (prev ? prev.sets[prev.sets.length - 1].weight : ex.weight || 0), r: mine.length ? mine[mine.length - 1].reps : ex.reps || 0 };
+    const mine = sets.filter(s => s.exId === ex.id), prev = lastFor(ex.name, log.id), sug = suggestFor(ex, prev);
+    const lastBand = mine.length ? mine[mine.length - 1].band : sug && sug.band ? sug.band : prev ? prev.sets[prev.sets.length - 1].band : null;
+    const d = draft[ex.id] || { b: lastBand || "medium", w: mine.length ? mine[mine.length - 1].weight : sug && sug.weight ? sug.weight : (prev ? prev.sets[prev.sets.length - 1].weight : ex.weight || 0), r: mine.length ? mine[mine.length - 1].reps : sug && sug.reps ? sug.reps : ex.reps || 0 };
     draft[ex.id] = d; const done = ex.sets && mine.length >= ex.sets; const tm = isTimed(ex);
     h += `<div class="card ex" id="ex-${esc(ex.id)}">
-      <div class="ex-head"><div class="grow"><h3>${esc(ex.name)}</h3><div class="target">${esc(targetText(ex))}</div>${ex.note ? `<div class="small muted">${esc(ex.note)}</div>` : ""}${prev ? `<div class="small">Last time: ${prev.sets.map(setText).map(esc).join(", ")}</div>` : ""}</div>${done ? `<span class="pill good">Done</span>` : `<span class="pill num">${mine.length}/${ex.sets || "–"}</span>`}</div>
+      <div class="ex-head"><div class="grow"><h3>${esc(ex.name)}</h3><div class="target">${esc(targetText(ex))}</div>${ex.note ? `<div class="small muted">${esc(ex.note)}</div>` : ""}${prev ? `<div class="small">Last time: ${prev.sets.map(setText).map(esc).join(", ")}</div>` : ""}${sug && !mine.length ? `<div class="small" style="color:var(--accent)">➜ ${esc(sug.text)}</div>` : ""}</div>${done ? `<span class="pill good">Done</span>` : `<span class="pill num">${mine.length}/${ex.sets || "–"}</span>`}</div>
       ${mine.length ? `<div>${mine.map((s, i) => `<div class="setline"><span class="n">${i + 1}</span><span class="num">${esc(setText(s))}</span><span class="when">${fmtTime(s.t)}</span><button class="ghost danger" data-del="${esc(s.id)}" aria-label="Delete set ${i + 1}">Delete</button></div>`).join("")}</div>` : ""}
       <div class="entry">
         ${ex.measure === "band" ? `<label class="f">Band<select id="b-${esc(ex.id)}" style="min-height:48px">${BANDS.map(x => `<option value="${x[0]}" ${x[0] === (d.b || "medium") ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select></label>` : `<label class="f">Weight (kg)${tm ? ", optional" : ""}<div class="step"><button data-adj="${esc(ex.id)}|w|-2.5" aria-label="Less weight">−</button><input id="w-${esc(ex.id)}" inputmode="decimal" value="${d.w || 0}" aria-label="Weight in kg"><button data-adj="${esc(ex.id)}|w|2.5" aria-label="More weight">+</button></div></label>`}
@@ -934,7 +952,7 @@ function renderProgProgress(app, id) {
   h += `</tbody></table></div><p class="tiny muted"><span class="dot done"></span> done &nbsp; <span class="dot missed"></span> missed &nbsp; <span class="dot today"></span> today &nbsp; <span class="dot"></span> to come</p></section>`;
   const ex = exerciseSection(logs.filter(l => l.kind !== "row"), "p"), hs = heartSection(logs, "p", targetForLog), rs = rowSection(logs, "p", targetForLog);
   h += ex.html + hs.html + rs.html;
-  h += `<p class="small muted">Formal reassessment and programme review every ${plural(p.reviewEvery || 4, "week")}. The next one is due ${fmtDate(rv.date)}.</p></div>`;
+  h += `<a class="btn primary wide" href="#review-${esc(p.id)}">Review report for this block</a><p class="small muted">Formal reassessment and programme review every ${plural(p.reviewEvery || 4, "week")}. The next one is due ${fmtDate(rv.date)}. The review report sums up the block and can be copied to Claude to plan the next one.</p></div>`;
   app.innerHTML = h; ex.bind(); hs.bind(); rs.bind();
 }
 /* ---------------- BENCHMARKS + SCORES ---------------- */
@@ -979,6 +997,162 @@ function benchValue(b, k) {
   const v = b[k]; return v === "" || v == null || isNaN(+v) || +v <= 0 ? null : +v;
 }
 function benchLogs() { return S.logs.filter(l => l.kind === "bench" && l.status === "done").sort((a, b) => a.startedAt - b.startedAt); }
+
+/* ---------------- ACHES AND PAINS ---------------- */
+const AREAS = ["Lower back", "Upper back", "Neck", "Left shoulder", "Right shoulder", "Left elbow", "Right elbow", "Left wrist", "Right wrist", "Left hip", "Right hip", "Left knee", "Right knee", "Left hamstring", "Right hamstring", "Left calf", "Right calf", "Left shin", "Right shin", "Left ankle or foot", "Right ankle or foot"];
+function painAreas() { return [...new Set(readings("pain").map(l => l.pain.area))]; }
+function painStatus(area) { // latest score, change from the previous one, and what was done the day of or before a rise
+  const ps = readings("pain").filter(l => l.pain.area === area); if (!ps.length) return null;
+  const last = ps[ps.length - 1], prev = ps.length > 1 ? ps[ps.length - 2] : null, rise = prev ? last.pain.score - prev.pain.score : null;
+  const sess = S.logs.filter(l => l.status === "done" && l.startedAt <= last.startedAt + 2 * 3600e3 && l.startedAt >= dayStart(last.startedAt) - DAY);
+  const recent = ps.filter(l => l.startedAt >= last.startedAt - 7 * DAY);
+  return { area, last, prev, rise, sess, days: recent.length, high: last.pain.score >= 5, lasting: ps.length >= 2 && last.pain.score >= 3 && last.startedAt - ps.find(l => l.pain.score >= 3 && !ps.slice(ps.indexOf(l)).some(x => x.pain.score < 3)).startedAt >= 7 * DAY };
+}
+function painSection() {
+  const areas = painAreas(); let h = `<section class="card stack"><div class="row between nowrap"><h3>Aches and pains</h3><a class="btn" href="#pain">Log a niggle</a></div>`;
+  if (!areas.length) return h + `<p class="small muted">Something sore or tight? Log it with a score from 0 (none) to 10 (worst). Log it again over the next days, including when it's back to 0, and the app shows whether it's settling and which sessions came before it got worse.</p></section>`;
+  const st = areas.map(painStatus).filter(Boolean).sort((a, b) => b.last.startedAt - a.last.startedAt);
+  st.forEach(x => {
+    const sc = x.last.pain.score, col = sc >= 5 ? "var(--pulse)" : sc >= 3 ? "var(--warn)" : "var(--good)";
+    h += `<div class="stack tight" style="border-top:1px solid var(--line);padding-top:8px"><div class="row between nowrap"><b>${esc(x.area)}</b><span><b style="color:${col}">${sc}/10</b> <span class="tiny muted">${fmtShort(x.last.startedAt)}</span></span></div>`;
+    if (x.rise != null && x.rise !== 0) h += `<p class="small">${x.rise > 0 ? `Up ${x.rise}` : `Down ${-x.rise}`} since ${fmtShort(x.prev.startedAt)}.${x.rise >= 2 && x.sess.length ? ` Before it got worse: ${x.sess.map(l => `<a href="#log-${esc(l.id)}">${esc(l.name)}</a> (${fmtShort(l.startedAt)})`).join(", ")}.` : ""}</p>`;
+    if (x.last.pain.note) h += `<p class="small muted">${esc(x.last.pain.note)}</p>`;
+    if (x.high) h += `<p class="small" style="color:var(--pulse)">Score 5 or more: skip or swap exercises that load this area until it settles.</p>`;
+    if (x.lasting) h += `<p class="small" style="color:var(--pulse)">Still there after a week: worth getting it checked by a GP or physio.</p>`;
+    h += `</div>`;
+  });
+  h += `<select id="painPick" aria-label="Area">${st.map(x => `<option>${esc(x.area)}</option>`).join("")}</select><div class="chart" id="painChart"></div>
+    <div class="list">${readings("pain").slice(-6).reverse().map(l => `<a class="row between nowrap" href="#pain-${esc(l.id)}" style="text-decoration:none;color:inherit;padding:4px 0;border-top:1px solid var(--line)"><span class="small">${esc(l.pain.area)} <span class="tiny muted">${fmtShort(l.startedAt)}</span></span><b class="small">${l.pain.score}/10</b></a>`).join("")}</div>
+    <p class="tiny muted">A guide for your training, not a diagnosis. Sharp pain, swelling, numbness or pain at night needs a GP or physio.</p></section>`;
+  return h;
+}
+function bindPain() { const pp = $("#painPick"); if (!pp) return; const draw = () => drawLine($("#painChart"), readings("pain").filter(l => l.pain.area === pp.value).map(l => ({ label: fmtShort(l.startedAt), v: l.pain.score })), { fmt: v => fmtNum(v), unit: "/10", color: "var(--pulse)" }); pp.onchange = draw; draw(); }
+function renderPainForm(app, id) {
+  const ed = id ? S.logs.find(l => l.id === id && l.kind === "pain") : null, pn = ed ? ed.pain : {};
+  const known = [...new Set([...painAreas(), ...AREAS])];
+  const t0 = ed ? ed.startedAt : Date.now(), d0 = new Date(t0);
+  app.innerHTML = topBar(ed ? "Niggle" : "Log a niggle", "#fitness", "Aches, pains and tightness") + `<form class="stack" id="pf">
+    <label class="f">Where<select id="pArea">${known.map(a => `<option ${a === pn.area ? "selected" : ""}>${esc(a)}</option>`).join("")}<option value="__other">Somewhere else…</option></select></label>
+    <label class="f" id="pOtherWrap" hidden>Describe where<input id="pOther" placeholder="e.g. Left Achilles"></label>
+    <div class="stack tight"><div class="row between"><span class="small"><b>How bad</b> (0 none, 10 worst)</span><b id="pVal" style="font-size:22px">${pn.score != null ? pn.score : 3}</b></div><input type="range" id="pScore" min="0" max="10" step="1" value="${pn.score != null ? pn.score : 3}" style="width:100%;min-height:32px"></div>
+    <div class="row nowrap"><label class="f grow">Date<input type="date" id="pDate" value="${dayKey(t0)}"></label><label class="f grow">Time<input type="time" id="pTime" value="${String(d0.getHours()).padStart(2, "0")}:${String(d0.getMinutes()).padStart(2, "0")}"></label></div>
+    <label class="f">Notes (optional)<textarea id="pNote" style="font-family:var(--body);font-size:14px;min-height:60px" placeholder="e.g. sore going downstairs, after squats">${esc(pn.note || "")}</textarea></label>
+    <button class="primary wide" type="submit">Save</button>${ed ? `<button type="button" class="ghost danger" id="pDel">Delete</button>` : ""}
+    <p class="small muted">Log it again over the next few days, including when it's back to 0, so you can see it settle.</p></form>`;
+  const sync = () => { $("#pOtherWrap").hidden = $("#pArea").value !== "__other"; }; $("#pArea").onchange = sync; sync();
+  $("#pScore").oninput = () => $("#pVal").textContent = $("#pScore").value;
+  $("#pf").onsubmit = e => { e.preventDefault();
+    const area = $("#pArea").value === "__other" ? $("#pOther").value.trim() : $("#pArea").value; if (!area) return toast("Say where it hurts.");
+    const [y, m, d] = $("#pDate").value.split("-").map(Number), [hh, mm] = ($("#pTime").value || "12:00").split(":").map(Number), t = new Date(y, m - 1, d, hh, mm).getTime();
+    const log = ed || { id: uid(), kind: "pain", status: "reading", name: "Niggle", sets: [], exercises: [], hr: [], hrT0: 0 };
+    Object.assign(log, { startedAt: t, endedAt: t, pain: { area, score: +$("#pScore").value, note: $("#pNote").value.trim() } }); saveLog(log); toast("Saved"); location.hash = "fitness"; };
+  if ($("#pDel")) confirmBtn($("#pDel"), "Tap again to delete", () => { deleteLog(ed.id); location.hash = "fitness"; });
+}
+
+/* ---------------- STREAKS AND BADGES ---------------- */
+function weekDone(w) { return w.planned ? w.done >= w.planned : w.sessions >= 2; }
+function streakInfo() { // weeks in a row with every planned session done (or 2+ sessions without a programme)
+  const done = S.logs.filter(l => l.status === "done"); if (!done.length) return { current: 0, best: 0, runs: [] };
+  const first = weekStartOf(Math.min(...done.map(l => l.startedAt))), thisW = weekStartOf(Date.now());
+  let run = 0, best = 0, current = 0; const hits = [];
+  for (let ws = first; ws <= thisW; ws = addDays(ws, 7)) {
+    const w = weekSummary(ws), ok = weekDone(w);
+    if (ws === thisW) { current = ok ? run + 1 : run; if (ok) { run++; hits.push({ n: run, t: ws }); } }
+    else if (ok) { run++; hits.push({ n: run, t: addDays(ws, 6) }); } else run = 0;
+    best = Math.max(best, run);
+  }
+  return { current, best, hits };
+}
+function badges() {
+  const done = S.logs.filter(l => l.status === "done").sort((a, b) => a.startedAt - b.startedAt), out = [];
+  const add = (id, icon, name, how, t) => out.push({ id, icon, name, how, t: t || null });
+  [1, 10, 25, 50, 100].forEach(n => add("s" + n, n === 1 ? "🌱" : "💪", n === 1 ? "First session" : `${n} sessions`, n === 1 ? "Finish your first session." : `Finish ${n} sessions.`, done[n - 1] && done[n - 1].startedAt));
+  const sk = streakInfo(); [2, 4, 8, 12].forEach(n => { const h = sk.hits.find(x => x.n === n); add("k" + n, "🔥", `${n}-week streak`, `Do every planned session ${n} weeks in a row.`, h && h.t); });
+  const pbs = personalBests(0, Infinity); [1, 10, 25, 50].forEach(n => add("p" + n, "🏅", n === 1 ? "First personal best" : `${n} personal bests`, n === 1 ? "Beat your best on any exercise, row, run or test." : `Set ${n} personal bests.`, pbs[n - 1] && pbs[n - 1].t));
+  const bl = benchLogs(); add("b1", "📋", "First fitness test", "Record your benchmark tests.", bl[0] && bl[0].startedAt);
+  const bpb = pbs.find(p => p.label && MEASURES.some(m => m.name.replace("*", "") === p.label)); add("b2", "📈", "Test beaten", "Beat one of your benchmark test results.", bpb && bpb.t);
+  const pu = done.find(l => (l.sets || []).some(x => x.measure === "band" && x.band === "none" && x.reps >= 1)) || bl.find(l => l.bench && l.bench.band === "none" && +l.bench.pullups >= 1);
+  add("pu", "🧗", "Pull-up unlocked", "Do a pull-up with no band.", pu && pu.startedAt);
+  const cds = done.filter(l => l.cooldown && (l.cooldown.done || []).length >= STRETCHES.length); add("cd", "🧘", "Stretched ×10", "Finish all the cool-down stretches 10 times.", cds[9] && cds[9].startedAt);
+  const fin = S.progs.find(p => progWeek(p) > (p.weeks || 4) && progCounts(p).total && progCounts(p).allDone >= progCounts(p).total); add("pg", "🏆", "Programme complete", "Do every session in a programme.", fin && progEnd(fin));
+  const runs = done.filter(l => l.kind === "cardio" && l.cardio && l.cardio.type === "Run"); const r10 = runs.find(l => l.cardio.km >= 10); add("r10", "🏃", "10 km run", "Run 10 km in one go.", r10 && r10.startedAt);
+  return { list: out, streak: sk };
+}
+function newBadges() { return badges().list.filter(b => b.t && b.t > Date.now() - 3 * DAY && b.t <= Date.now() + DAY); }
+function badgeSection() {
+  const { list, streak } = badges(), got = list.filter(b => b.t), seen = {};
+  const todo = list.filter(b => { if (b.t) return false; const fam = /^[skp]\d/.test(b.id) ? b.id[0] : b.id; if (seen[fam]) return false; seen[fam] = 1; return true; }); // only the next one of each series
+  return `<section class="card stack"><div class="row between nowrap"><h3>Badges</h3><span class="small">${streak.current ? `🔥 <b>${plural(streak.current, "week")}</b> in a row` : `<span class="muted">Best streak: ${plural(streak.best, "week")}</span>`}</span></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px">${got.concat(todo).map(b => `<div class="stat" style="text-align:center;padding:10px 6px;${b.t ? "" : "opacity:.45;filter:grayscale(1)"}" title="${esc(b.how)}"><div style="font-size:28px;line-height:1.2">${b.icon}</div><div class="small"><b>${esc(b.name)}</b></div><div class="tiny muted">${b.t ? fmtShort(b.t) : esc(b.how)}</div></div>`).join("")}</div>
+    <p class="tiny muted">${got.length} earned; faded ones are next to earn. A streak week means every planned session done that week (or at least 2 sessions if you're not on a programme).</p></section>`;
+}
+
+/* ---------------- REVIEW REPORT (every 4 weeks) ---------------- */
+function reviewWindow(p) {
+  const every = (p.reviewEvery || 4) * 7, since = Math.round((dayStart(Date.now()) - progStart(p)) / DAY);
+  let k = Math.floor(Math.max(0, since) / every); if (k > 0 && since - k * every < 3) k--; // just after a review: show the block that ended
+  const start = addDays(progStart(p), k * every), end = Math.min(addDays(start, every), addDays(progEnd(p), 1));
+  return { start, end, w1: k * (p.reviewEvery || 4) + 1, w2: Math.min(p.weeks || 4, (k + 1) * (p.reviewEvery || 4)) };
+}
+function renderReview(app, id) {
+  const p = S.progs.find(x => x.id === id); if (!p) { location.hash = "home"; return; }
+  const W = reviewWindow(p), inW = l => l.startedAt >= W.start && l.startedAt < W.end, now = Date.now();
+  const done = S.logs.filter(l => l.status === "done" && inW(l)), T = []; // T = plain text for Claude
+  const line = t => T.push(t);
+  let h = topBar("Review report", "#pprog-" + p.id, `${p.name} · weeks ${W.w1}–${W.w2}`) + `<div class="stack">`;
+  line(`Set & Pulse review: ${S.me.name}, ${p.name}, weeks ${W.w1}–${W.w2} (${fmtDate(W.start)} to ${fmtDate(addDays(W.end, -1))})`);
+  const st = S.me.settings || {}; if (st.birthYear) line(`Age ${ageNow()}, ${st.sex === "f" ? "female" : st.sex === "m" ? "male" : ""}${st.maxHr ? `, max HR ${st.maxHr}` : ""}`);
+  // sessions
+  const keys = (p.sessions || []).filter(s => !s.optional); let pl = 0, dn = 0; const per = {};
+  for (let w = W.w1; w <= W.w2; w++) schedule(p, w).forEach(it => { if (it.sess.optional || it.date >= Math.min(W.end, dayStart(now) + DAY)) return; pl++; const d = doneLog(p, it.sess.key, w); if (d) dn++; const o = per[it.sess.name] = per[it.sess.name] || { pl: 0, dn: 0 }; o.pl++; if (d) o.dn++; });
+  const mins = done.reduce((a, l) => a + ((l.endedAt || l.startedAt) - l.startedAt) / 60000, 0);
+  h += `<div class="stats"><div class="stat"><div class="eyebrow">Sessions</div><div class="v">${dn}<small> of ${pl}</small></div></div><div class="stat"><div class="eyebrow">Kept up</div><div class="v">${pl ? Math.round(dn / pl * 100) : "–"}<small>%</small></div></div><div class="stat"><div class="eyebrow">Time</div><div class="v" style="font-size:20px">${fmtMins(mins)}</div></div></div>`;
+  h += `<section class="card stack"><h3>Sessions</h3><div class="list">${Object.entries(per).map(([n, o]) => `<div class="row between nowrap"><span>${esc(n)}</span><b>${o.dn}/${o.pl}</b></div>`).join("")}</div></section>`;
+  line(`\nSESSIONS: ${dn} of ${pl} planned done (${pl ? Math.round(dn / pl * 100) : 0}%), ${fmtMins(mins)} in total.`); Object.entries(per).forEach(([n, o]) => line(`- ${n}: ${o.dn}/${o.pl}`));
+  const extra = done.filter(l => l.programmeId !== p.id && l.kind !== "bench"); if (extra.length) line(`- Other sessions: ${extra.map(l => `${l.name} (${fmtShort(l.startedAt)})`).join(", ")}`);
+  // strength
+  const sv = x => x.measure === "secs" ? x.reps : x.measure === "band" ? eqReps(x.reps, x.band) : (e1rm(x.weight, x.reps) || x.reps);
+  const byEx = {}; done.filter(l => l.kind === "strength" || !l.kind).forEach(l => (l.sets || []).forEach(x => { const o = byEx[x.exName] = byEx[x.exName] || {}; const b = o[l.id] = o[l.id] || { t: l.startedAt, best: x }; if (sv(x) > sv(b.best)) b.best = x; }));
+  const exRows = Object.entries(byEx).map(([n, o]) => { const a = Object.values(o).sort((x, y) => x.t - y.t), f = a[0].best, la = a[a.length - 1].best, c = sv(f) > 0 && a.length > 1 ? sv(la) / sv(f) - 1 : null; return { n, f, la, c, k: a.length }; });
+  if (exRows.length) { h += `<section class="card stack"><h3>Strength: first → latest best set</h3><div class="tablewrap"><table><thead><tr><th>Exercise</th><th class="r">First</th><th class="r">Latest</th><th class="r">Change</th></tr></thead><tbody>${exRows.map(r => `<tr><td>${esc(r.n)}</td><td class="r">${esc(setText(r.f))}</td><td class="r">${esc(setText(r.la))}</td><td class="r">${r.c == null ? "–" : `<span style="color:${r.c >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(r.c)}</span>`}</td></tr>`).join("")}</tbody></table></div><p class="tiny muted">Change uses estimated one-rep max for weighted sets, so heavier weight for fewer reps can still count as progress.</p></section>`;
+    line(`\nSTRENGTH (best set, first session → latest):`); exRows.forEach(r => line(`- ${r.n}: ${setText(r.f)} → ${setText(r.la)}${r.c != null ? ` (${pct(r.c)})` : ""}, ${plural(r.k, "session")}`)); }
+  // rows
+  const rows = done.filter(l => l.kind === "row" && l.row);
+  if (rows.length) { const byK = {}; rows.forEach(l => (byK[l.name] = byK[l.name] || []).push(l));
+    h += `<section class="card stack"><h3>Rows</h3><div class="tablewrap"><table><thead><tr><th>Row</th><th>Date</th><th class="r">m/min</th><th class="r">Avg HR</th><th class="r">Recovery</th></tr></thead><tbody>`; line(`\nROWS:`);
+    Object.entries(byK).forEach(([n, ls]) => ls.sort((a, b) => a.startedAt - b.startedAt).forEach(l => { const st2 = hrStats(l), mm = l.row.seconds ? l.row.distance / l.row.seconds * 60 : null, hr = st2 ? st2.avg : l.row.avgHr, rr = rowRecovery(l);
+      h += `<tr><td><a href="#log-${esc(l.id)}">${esc(n)}</a></td><td>${fmtShort(l.startedAt)}</td><td class="r">${fmtNum(mm, 1)}</td><td class="r">${fmtNum(hr)}</td><td class="r">${rr && rr.d1 != null ? `−${rr.d1}` : "–"}</td></tr>`;
+      line(`- ${n}, ${fmtShort(l.startedAt)}: ${fmtNum(l.row.distance)} m in ${fmtDur(l.row.seconds)} (${fmtNum(mm, 1)} m/min), avg HR ${fmtNum(hr)}, ${l.row.avgSpm || "–"} spm${rr && rr.d1 != null ? `, HR drop ${rr.d1} bpm after 1 min${rr.d3 != null ? ` and ${rr.d3} after 3 min` : ""}` : ""}`); }));
+    h += `</tbody></table></div><p class="tiny muted">For the same kind of row, more metres per minute at the same or lower heart rate means your aerobic fitness is improving. Recovery is the heart rate drop in the minute after the last hard effort.</p></section>`; }
+  // runs and other
+  const runs = done.filter(l => l.kind === "cardio" && l.cardio);
+  if (runs.length) { const km = runs.reduce((a, l) => a + (l.cardio.km || 0), 0); h += `<section class="card stack"><h3>Runs and other workouts</h3><p>${plural(runs.length, "workout")}${km ? `, ${fmtNum(km, 1)} km` : ""}.</p></section>`;
+    line(`\nRUNS AND OTHER:`); runs.forEach(l => line(`- ${l.cardio.type} ${fmtShort(l.startedAt)}: ${fmtDur(l.cardio.seconds)}${l.cardio.km ? `, ${fmtNum(l.cardio.km, 2)} km (${paceKm(l.cardio.seconds, l.cardio.km)}/km)` : ""}${(hrStats(l) || {}).avg ? `, avg HR ${fmtNum(hrStats(l).avg)}` : ""}`)); }
+  // heart
+  const effort = done.map(l => ({ l, st: hrStats(l) })).filter(x => x.st);
+  if (effort.length) line(`\nHEART RATE: ${plural(effort.length, "session")} with heart rate; average ${fmtNum(avg(effort.map(x => x.st.avg)))} bpm.`);
+  // tests
+  const bl = benchLogs(), bIn = bl.filter(inW), bPrev = bl.filter(l => l.startedAt < W.start);
+  if (bIn.length || bPrev.length) { const latest = bIn[bIn.length - 1] || null, before = bPrev[bPrev.length - 1] || null;
+    h += `<section class="card stack"><h3>Benchmark tests</h3>${latest ? "" : `<p class="small" style="color:var(--warn)">No tests recorded in this block yet: <a href="#bench">record them now</a>.</p>`}<div class="tablewrap"><table><thead><tr><th>Test</th><th class="r">Before</th><th class="r">This block</th></tr></thead><tbody>${MEASURES.map(m => { const a = before ? benchValue(before.bench, m.k) : null, b = latest ? benchValue(latest.bench, m.k) : null; return a == null && b == null ? "" : `<tr><td>${esc(m.name)}</td><td class="r">${fmtNum(a, m.dec || 0)}</td><td class="r">${fmtNum(b, m.dec || 0)}</td></tr>`; }).join("")}</tbody></table></div></section>`;
+    line(`\nBENCHMARK TESTS (before → this block):`); MEASURES.forEach(m => { const a = before ? benchValue(before.bench, m.k) : null, b = latest ? benchValue(latest.bench, m.k) : null; if (a != null || b != null) line(`- ${m.name}: ${fmtNum(a, m.dec || 0)} → ${fmtNum(b, m.dec || 0)} ${m.unit}`); }); }
+  // morning + body
+  const msAll = readings("morning"), mIn = msAll.map((l, i) => ({ l, i })).filter(x => inW(x.l));
+  if (mIn.length) { const ev = mIn.map(x => evalMorning(msAll, x.i)), hv = ev.map(r => r.hrv).filter(Boolean), rh = ev.map(r => r.rhr).filter(Boolean), sl = ev.map(r => r.sleep).filter(Boolean), easy = ev.filter(r => r.flags.length).length;
+    const txt = `${plural(mIn.length, "morning")}: average HRV ${fmtNum(avg(hv))} ms, resting HR ${fmtNum(avg(rh))} bpm${sl.length ? `, sleep ${fmtNum(avg(sl), 1)} h` : ""}; ${plural(easy, "go-easy day")}.`;
+    h += `<section class="card stack"><h3>Morning readings</h3><p>${txt}</p></section>`; line(`\nMORNING READINGS: ${txt}`); }
+  const bIn2 = readings("body").filter(inW); if (bIn2.length) { const f = bIn2[0].body, la = bIn2[bIn2.length - 1].body; const txt = BODY.filter(b => la[b.k] > 0).map(b => `${b.k === "bmi" ? "BMI" : b.name.toLowerCase()} ${fmtNum(f[b.k], b.dec)} → ${fmtNum(la[b.k], b.dec)}${b.unit === "%" ? "%" : b.unit ? " " + b.unit : ""}`).join(", ");
+    h += `<section class="card stack"><h3>Body</h3><p class="small">${esc(txt)}</p></section>`; line(`\nBODY: ${txt}`); }
+  // pain + notes
+  const pIn = readings("pain").filter(inW); if (pIn.length) { const ar = [...new Set(pIn.map(l => l.pain.area))]; const txt = ar.map(a => { const x = pIn.filter(l => l.pain.area === a); return `${a}: worst ${Math.max(...x.map(l => l.pain.score))}/10, latest ${x[x.length - 1].pain.score}/10`; });
+    h += `<section class="card stack"><h3>Aches and pains</h3>${txt.map(t => `<p class="small">${esc(t)}</p>`).join("")}</section>`; line(`\nACHES AND PAINS:`); txt.forEach(t => line("- " + t)); pIn.filter(l => l.pain.note).forEach(l => line(`  (${fmtShort(l.startedAt)} ${l.pain.area}: ${l.pain.note})`)); }
+  const notes = done.filter(l => (l.notes || "").trim()); if (notes.length) { line(`\nSESSION NOTES:`); notes.forEach(l => line(`- ${fmtShort(l.startedAt)} ${l.name}: ${l.notes.trim()}`));
+    h += `<section class="card stack"><h3>Your notes</h3>${notes.map(l => `<p class="small"><b>${fmtShort(l.startedAt)} ${esc(l.name)}:</b> ${esc(l.notes.trim())}</p>`).join("")}</section>`; }
+  h += `<section class="card stack"><h3>Plan the next block with Claude</h3><p class="small muted">Copies this whole report as text. Paste it into a chat with Claude and ask for the next ${plural(p.reviewEvery || 4, "week")}.</p><button class="primary wide" id="rvCopy">Copy report for Claude</button><textarea id="rvText" readonly style="font-size:12px;min-height:120px">${esc(T.join("\n"))}</textarea></section></div>`;
+  app.innerHTML = h;
+  $("#rvCopy").onclick = async () => { try { await navigator.clipboard.writeText($("#rvText").value); toast("Copied: paste it into Claude"); } catch { $("#rvText").select(); toast("Selected: tap Copy"); } };
+}
+
 const COLOURS = ["blue", "coral", "violet", "green", "teal", "pink", "gold"];
 /* ---------------- WEEKLY SUMMARY + PERSONAL BESTS ---------------- */
 function weekStartOf(ms) { const d = dayStart(ms); return addDays(d, -((new Date(d).getDay() + 6) % 7)); } // Monday
@@ -1014,7 +1188,8 @@ function weekCard() {
   const tw = weekSummary(weekStartOf(Date.now())), lw = weekSummary(addDays(weekStartOf(Date.now()), -7));
   if (!tw.planned && !tw.sessions && !lw.sessions) return "";
   const allDone = tw.planned && tw.done >= tw.planned;
-  let h = `<section class="card stack"><div class="row between nowrap"><h3>This week</h3><span class="small muted">${weekRange(tw.ws)}</span></div>
+  const sk = streakInfo();
+  let h = `<section class="card stack"><div class="row between nowrap"><h3>This week</h3><span class="small muted">${sk.current ? `🔥 ${plural(sk.current, "week")} in a row · ` : ""}${weekRange(tw.ws)}</span></div>
     <div class="stats"><div class="stat"><div class="eyebrow">Planned</div><div class="v">${tw.done}<small> of ${tw.planned}</small></div></div><div class="stat"><div class="eyebrow">Time</div><div class="v" style="font-size:20px">${fmtMins(tw.mins)}</div></div><div class="stat"><div class="eyebrow">New bests</div><div class="v">${tw.pbs.length}</div></div></div>`;
   if (tw.planned) h += `<div class="bar" style="height:6px;border-radius:3px;background:var(--sunk);overflow:hidden"><div style="height:100%;width:${Math.round(Math.min(1, tw.done / tw.planned) * 100)}%;background:var(--good)"></div></div>`;
   if (allDone) h += `<p class="small"><b style="color:var(--good)">Every planned session done this week.</b></p>`;
@@ -1052,22 +1227,24 @@ function syncUpcoming() {
 function isAdult() { const a = ageNow(); return a != null ? a >= 18 : !["victoria", "duarte"].includes(S.me && S.me.id); }
 function readings(kind) { return S.logs.filter(l => l.kind === kind && l.status === "reading" && l[kind]).sort((a, b) => a.startedAt - b.startedAt); }
 const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
-function morningStatus() {
-  const ms = readings("morning"); if (!ms.length) return null;
-  const last = ms[ms.length - 1], m = last.morning;
-  const base = ms.filter(l => l !== last && l.startedAt < last.startedAt && l.startedAt >= last.startedAt - 7.5 * DAY);
+function evalMorning(ms, i) { // ms sorted oldest first; compares reading i with the 7 mornings before it
+  const last = ms[i], m = last.morning;
+  const base = ms.filter((l, j) => j < i && l.startedAt >= last.startedAt - 7.5 * DAY);
   const hB = base.map(l => +l.morning.hrv).filter(v => v > 0), rB = base.map(l => +l.morning.rhr).filter(v => v > 0);
-  const r = { last, date: m.date || dayKey(last.startedAt), isToday: (m.date || dayKey(last.startedAt)) === dayKey(Date.now()), hrv: +m.hrv || null, rhr: +m.rhr || null, need: Math.max(0, 3 - Math.max(hB.length, rB.length)), flags: [] };
+  const r = { last, date: m.date || dayKey(last.startedAt), isToday: (m.date || dayKey(last.startedAt)) === dayKey(Date.now()), hrv: +m.hrv || null, rhr: +m.rhr || null, sleep: +m.sleep || null, need: Math.max(0, 3 - Math.max(hB.length, rB.length)), flags: [] };
   if (hB.length >= 3) { r.hrvBase = avg(hB); const sd = Math.sqrt(hB.reduce((x, v) => x + (v - r.hrvBase) ** 2, 0) / (hB.length - 1)); r.hrvLow = r.hrvBase - Math.max(sd, r.hrvBase * .07); }
   if (rB.length >= 3) r.rhrBase = avg(rB);
   if (r.hrv && r.hrvLow != null && r.hrv < r.hrvLow) r.flags.push(`HRV ${fmtNum(r.hrv)} ms is below your usual ${fmtNum(r.hrvBase)}`);
   if (r.rhr && r.rhrBase != null && r.rhr >= r.rhrBase + 5) r.flags.push(`resting heart rate ${fmtNum(r.rhr)} is ${fmtNum(r.rhr - r.rhrBase)} above your usual ${fmtNum(r.rhrBase)}`);
+  if (r.sleep && r.sleep < 5) r.flags.push(`sleep was only ${fmtNum(r.sleep, 1)} hours`);
+  else if (r.sleep && r.sleep < 6.5 && r.flags.length) r.flags.push(`sleep was ${fmtNum(r.sleep, 1)} hours`);
   return r;
 }
-function morningText(r) {
+function morningStatus() { const ms = readings("morning"); return ms.length ? evalMorning(ms, ms.length - 1) : null; }function morningText(r) {
   const bits = [];
   if (r.hrv) bits.push(`HRV <b>${fmtNum(r.hrv)}</b> ms${r.hrvBase != null ? ` <span class="muted">(usual ${fmtNum(r.hrvBase)})</span>` : ""}`);
   if (r.rhr) bits.push(`Resting HR <b>${fmtNum(r.rhr)}</b> bpm${r.rhrBase != null ? ` <span class="muted">(usual ${fmtNum(r.rhrBase)})</span>` : ""}`);
+  if (r.sleep) bits.push(`Sleep <b>${fmtNum(r.sleep, 1)}</b> h`);
   return bits.join(" · ");
 }
 function morningCard(r, full) {
@@ -1102,14 +1279,15 @@ function morningSection() {
   if (!ms.length) return h + `<p class="small muted">Your heart rate variability (HRV) and resting heart rate, sent from your iPhone each morning when you stop your alarm. Set it up under <a href="#me">Me</a>.</p></section>`;
   h += morningCard(r, true);
   const recent = ms.filter(l => l.startedAt > Date.now() - 42 * DAY);
-  h += `<div><div class="eyebrow">HRV, last 6 weeks (ms, higher is usually better)</div><div class="chart" id="mHrv"></div></div><div><div class="eyebrow">Resting heart rate, last 6 weeks (bpm, lower is usually better)</div><div class="chart" id="mRhr"></div></div>
-    <p class="tiny muted">The app compares each morning with your previous 7 mornings. It flags a go-easy day when HRV is clearly below your usual level, or resting heart rate is 5 or more above it. One low morning isn't a problem; several in a row are worth taking seriously. These are training guides, not medical advice.</p></section>`;
+  h += `<div><div class="eyebrow">HRV, last 6 weeks (ms, higher is usually better)</div><div class="chart" id="mHrv"></div></div><div><div class="eyebrow">Resting heart rate, last 6 weeks (bpm, lower is usually better)</div><div class="chart" id="mRhr"></div></div>${ms.some(l => l.morning.sleep > 0) ? `<div><div class="eyebrow">Sleep, last 6 weeks (hours)</div><div class="chart" id="mSleep"></div></div>` : ""}
+    <p class="tiny muted">The app compares each morning with your previous 7 mornings. It flags a go-easy day when HRV is clearly below your usual level, resting heart rate is 5 or more above it, or you slept under 5 hours. One low morning isn't a problem; several in a row are worth taking seriously. These are training guides, not medical advice.</p></section>`;
   return h;
 }
 function bindMorning() {
   if (!$("#mHrv")) return; const recent = readings("morning").filter(l => l.startedAt > Date.now() - 42 * DAY);
   drawLine($("#mHrv"), recent.filter(l => l.morning.hrv > 0).map(l => ({ label: fmtShort(l.startedAt), v: +l.morning.hrv })), { fmt: v => fmtNum(v), unit: "ms", color: "var(--accent)" });
   drawLine($("#mRhr"), recent.filter(l => l.morning.rhr > 0).map(l => ({ label: fmtShort(l.startedAt), v: +l.morning.rhr })), { fmt: v => fmtNum(v), unit: "bpm", color: "var(--pulse)" });
+  if ($("#mSleep")) drawBars($("#mSleep"), recent.filter(l => l.morning.sleep > 0).map(l => ({ label: fmtShort(l.startedAt), v: +l.morning.sleep })), { fmt: v => fmtNum(v, 1), unit: "h", color: "var(--accent)" });
 }
 function renderBodyForm(app, id) {
   const ed = id ? S.logs.find(l => l.id === id && l.kind === "body") : null; const b = ed ? ed.body : {};
@@ -1141,11 +1319,12 @@ function morningShortcutHelp(key, adult) {
   const notif = `<li>Add <b>Get Dictionary Value</b>: get <b>Value</b> for key <b>message</b> in <b>Contents of URL</b>. Then add <b>Show Notification</b> and put the <b>Dictionary Value</b> variable in it.</li>`;
   const steps = adult ? `
     <li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>. Choose <b>Alarm</b>, then <b>Is Stopped</b> (your usual alarm, or Any). Choose <b>Run Immediately</b> and turn off Notify When Run. Tap <b>Next</b>, then <b>New Blank Automation</b>.</li>
-    <li>Add <b>Find Health Samples</b>. Type <b>Heart Rate Variability</b>, with a filter <b>Start Date is in the last 12 hours</b>.</li>
+    <li>Add <b>Find Health Samples</b>. Type <b>Heart Rate Variability</b>, with a filter <b>Start Date is today</b>. Sort by <b>Start Date</b>, <b>Latest First</b>, limit <b>10</b>.</li>
     <li>Add <b>Calculate Statistics</b>: <b>Average</b> of Health Samples.</li>
     <li>Add another <b>Find Health Samples</b>. Type <b>Resting Heart Rate</b>, sort by <b>Start Date</b>, <b>Latest First</b>, limit <b>1</b>.</li>
     ${url5}
     <li>Request Body <b>JSON</b>. Add three fields: <b>p_key</b> (Text) with your key; <b>p_hrv</b> (Number), then pick the <b>Statistics Result</b> variable; <b>p_rhr</b> (Number), then pick the second <b>Health Samples</b> variable.</li>
+    <li><i>Optional, to add sleep:</i> before Get Contents of URL, add <b>Find Health Samples</b>, Type <b>Sleep Analysis</b>, <b>Start Date is in the last 1 day</b>, and two more filters, <b>Value is not In Bed</b> and <b>Value is not Awake</b>. Then <b>Get Details of Health Samples</b>: <b>Duration</b>. Then <b>Calculate Statistics</b>: <b>Sum</b>. In the JSON body add <b>p_sleep</b> (Number) and pick this second <b>Statistics Result</b>. Hours, minutes or seconds all work.</li>
     ${notif}
     <li>Tap <b>Done</b>. To test it now, open the automation and tap the play button: a notification should say what's on today. Refresh this app and the readings appear on Home and Fitness.</li>` : `
     <li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>. Choose <b>Time of Day</b>, pick a time (say 7:15) and the days you want. Choose <b>Run Immediately</b>. Tap <b>Next</b>, then <b>New Blank Automation</b>.</li>
@@ -1155,7 +1334,7 @@ function morningShortcutHelp(key, adult) {
     <li>Tap <b>Done</b>. To test it, open the automation and tap the play button: a notification should say what's on today.</li>`;
   return `<details><summary class="small"><b>How to build the Shortcut</b> (about ${adult ? 10 : 5} minutes, once)</summary><ol class="small stack tight" style="padding-left:18px;margin-top:8px">${steps}</ol>
     ${row("Address", url, "msUrl")}${row("apikey", SUPABASE_KEY, "msApi")}${row("Authorization", "Bearer " + SUPABASE_KEY, "msAuth")}${row("Content-Type", "application/json", "msCt")}${key ? row("p_key", key, "msKey2") : ""}
-    <p class="tiny muted">${adult ? "Your Apple Watch records HRV while you sleep, so an average from the last 12 hours gives a steady overnight figure. If it runs twice on the same morning, the second run just updates it. " : ""}The notification uses the plan from the last time Set &amp; Pulse was opened on any phone, so open the app every few days.</p></details>`;
+    <p class="tiny muted">${adult ? "Your Apple Watch records HRV while you sleep, so the average of today's readings (since midnight) gives a steady overnight figure. If it runs twice on the same morning, the second run just updates it. " : ""}The notification uses the plan from the last time Set &amp; Pulse was opened on any phone, so open the app every few days.</p></details>`;
 }
 function bindCopy() { $$("[data-copy]").forEach(b => b.onclick = async () => { const el = $("#" + b.dataset.copy); try { await navigator.clipboard.writeText(el.textContent); toast("Copied"); } catch { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast("Selected: tap Copy"); } }); }
 
@@ -1294,7 +1473,7 @@ function renderFitness(app) {
   if (imp) h += `<section class="card stack"><h3>What's improved</h3><div class="list">${imp.items.map(x => `<div class="row between nowrap"><span>${esc(x.name)}</span><b style="color:${x.change >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(x.change)}</b></div>`).join("")}</div><p class="tiny muted">Each item compares your first result with your latest, capped at ±50% so one test can't swamp the rest. Strength uses your best set on each exercise from your training sessions.</p></section>`;
   if (bl.length) h += `<section class="card stack"><h3>Benchmark history</h3><div class="list">${bl.slice().reverse().map(l => `<a class="row between nowrap" href="#bench-${esc(l.id)}" style="text-decoration:none;color:inherit;padding:6px 0;border-top:1px solid var(--line)"><span>${fmtDate(l.startedAt)}</span><span class="small muted">${MEASURES.filter(m => benchValue(l.bench, m.k) != null).map(m => m.name).join(", ")}</span></a>`).join("")}</div></section>`;
   if (bl.length) h += `<section class="card stack"><h3>Test trends</h3><select id="trendPick" aria-label="Test">${MEASURES.filter(m => seriesFor(m.k).length).map(m => `<option value="${m.k}">${esc(m.name)}</option>`).join("")}</select><div class="chart" id="trendChart"></div></section>`;
-  if (isAdult()) h += `<h2 style="margin-top:6px">Body and recovery</h2>` + morningSection() + bodySection();
+  h += `<h2 style="margin-top:6px">Body and recovery</h2>` + (isAdult() ? morningSection() + bodySection() : "") + painSection() + badgeSection();
   // training trends
   const last28 = sessions.filter(l => l.startedAt > Date.now() - 28 * DAY);
   const mins = last28.reduce((a, l) => a + ((l.endedAt || l.startedAt) - l.startedAt) / 60000, 0);
@@ -1302,7 +1481,7 @@ function renderFitness(app) {
   h += weeksSection();
   const ex = exerciseSection(sessions.filter(l => l.kind === "strength" || !l.kind), "f"), hs = heartSection(sessions, "f", targetForLog), rs = rowSection(sessions, "f", targetForLog), cs = cardioSection(sessions, "f");
   h += ex.html + hs.html + rs.html + cs.html + `</div>`;
-  app.innerHTML = h; ex.bind(); hs.bind(); rs.bind(); cs.bind(); bindMorning(); bindBody();
+  app.innerHTML = h; ex.bind(); hs.bind(); rs.bind(); cs.bind(); bindMorning(); bindBody(); bindPain();
   const tp = $("#trendPick");
   if (tp) { const draw = () => { const m = MEASURES.find(x => x.k === tp.value); drawLine($("#trendChart"), seriesFor(m.k).map(x => ({ label: fmtShort(x.t), v: x.v })), { fmt: v => fmtNum(v, m.dec || 0), unit: m.unit, color: m.up === false ? "var(--pulse)" : "var(--accent)" }); }; tp.onchange = draw; draw(); }
 }
