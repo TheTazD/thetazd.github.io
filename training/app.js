@@ -339,12 +339,12 @@ function renderHome(app) {
   if (S.me.isAdmin) { const lb = (S.me.settings || {}).lastBackup; if (!lb || Date.now() - lb > 30 * DAY) h += `<a class="notice warn" href="#me" style="text-decoration:none;color:inherit">${lb ? "It's been over a month since the last family backup." : "The family's data hasn't been backed up yet."} <b>Back up now →</b></a>`; }
   syncUpcoming();
   newBadges().forEach(b => h += `<a class="notice" href="#fitness" style="text-decoration:none;color:inherit;display:flex;gap:10px;align-items:center"><span style="font-size:26px">${b.icon}</span><span><b>New badge: ${esc(b.name)}</b><br><span class="small">${esc(b.how)}</span></span></a>`);
-  if (isAdult()) h += morningCard(morningStatus(), false);
+  try { if (isAdult()) h += morningCard(morningStatus(), false); } catch (e) { console.error(e); }
   if (live) h += `<a class="card link sess hi" href="#live"><span class="kind">${ICON.strength}</span><div class="meta grow"><div class="eyebrow">In progress since ${fmtTime(live.startedAt)}</div><h3>${esc(live.name)}</h3></div><span class="btn primary">Continue</span></a>`;
   const active = S.progs.filter(p => !p.archived);
   if (active.length) {
     h += `<section class="stack tight"><h2>Today's session</h2>${active.map(todayCards).join("")}</section>`;
-    h += weekCard();
+    try { h += weekCard(); } catch (e) { console.error(e); }
     h += `<section class="stack tight"><h2>Your programmes</h2>`;
     active.forEach(p => {
       const w = progWeek(p), c = progCounts(p), rv = reviewInfo(p);
@@ -1052,7 +1052,7 @@ function renderPainForm(app, id) {
 /* ---------------- STREAKS AND BADGES ---------------- */
 function weekDone(w) { return w.planned ? w.done >= w.planned : w.sessions >= 2; }
 function streakInfo() { // weeks in a row with every planned session done (or 2+ sessions without a programme)
-  const done = S.logs.filter(l => l.status === "done"); if (!done.length) return { current: 0, best: 0, runs: [] };
+  const done = S.logs.filter(l => l.status === "done"); if (!done.length) return { current: 0, best: 0, hits: [] };
   const first = weekStartOf(Math.min(...done.map(l => l.startedAt))), thisW = weekStartOf(Date.now());
   let run = 0, best = 0, current = 0; const hits = [];
   for (let ws = first; ws <= thisW; ws = addDays(ws, 7)) {
@@ -1078,8 +1078,9 @@ function badges() {
   const runs = done.filter(l => l.kind === "cardio" && l.cardio && l.cardio.type === "Run"); const r10 = runs.find(l => l.cardio.km >= 10); add("r10", "🏃", "10 km run", "Run 10 km in one go.", r10 && r10.startedAt);
   return { list: out, streak: sk };
 }
-function newBadges() { return badges().list.filter(b => b.t && b.t > Date.now() - 3 * DAY && b.t <= Date.now() + DAY); }
-function badgeSection() {
+function newBadges() { try { return badges().list.filter(b => b.t && b.t > Date.now() - 3 * DAY && b.t <= Date.now() + DAY); } catch (e) { console.error(e); return []; } }
+function badgeSection() { try { return badgeSectionInner(); } catch (e) { console.error(e); return ""; } }
+function badgeSectionInner() {
   const { list, streak } = badges(), got = list.filter(b => b.t), seen = {};
   const todo = list.filter(b => { if (b.t) return false; const fam = /^[skp]\d/.test(b.id) ? b.id[0] : b.id; if (seen[fam]) return false; seen[fam] = 1; return true; }); // only the next one of each series
   return `<section class="card stack"><div class="row between nowrap"><h3>Badges</h3><span class="small">${streak.current ? `🔥 <b>${plural(streak.current, "week")}</b> in a row` : `<span class="muted">Best streak: ${plural(streak.best, "week")}</span>`}</span></div>
@@ -1188,7 +1189,7 @@ function weekCard() {
   const tw = weekSummary(weekStartOf(Date.now())), lw = weekSummary(addDays(weekStartOf(Date.now()), -7));
   if (!tw.planned && !tw.sessions && !lw.sessions) return "";
   const allDone = tw.planned && tw.done >= tw.planned;
-  const sk = streakInfo();
+  let sk = { current: 0 }; try { sk = streakInfo(); } catch (e) { console.error(e); }
   let h = `<section class="card stack"><div class="row between nowrap"><h3>This week</h3><span class="small muted">${sk.current ? `🔥 ${plural(sk.current, "week")} in a row · ` : ""}${weekRange(tw.ws)}</span></div>
     <div class="stats"><div class="stat"><div class="eyebrow">Planned</div><div class="v">${tw.done}<small> of ${tw.planned}</small></div></div><div class="stat"><div class="eyebrow">Time</div><div class="v" style="font-size:20px">${fmtMins(tw.mins)}</div></div><div class="stat"><div class="eyebrow">New bests</div><div class="v">${tw.pbs.length}</div></div></div>`;
   if (tw.planned) h += `<div class="bar" style="height:6px;border-radius:3px;background:var(--sunk);overflow:hidden"><div style="height:100%;width:${Math.round(Math.min(1, tw.done / tw.planned) * 100)}%;background:var(--good)"></div></div>`;
@@ -1214,12 +1215,13 @@ function upcomingDays() {
     for (let w = 1; w <= (p.weeks || 4); w++) schedule(p, w).forEach(it => { const k = dayKey(it.date); if (days[k] && !doneLog(p, it.sess.key, w)) days[k].push(it.sess.name + (it.sess.optional ? " (optional)" : "")); });
     const tp = todayPlan(p); if (tp.state === "on") tp.missed.forEach(i => days[dayKey(t0)].push("catch up " + i.sess.name));
   });
-  const out = {}; Object.keys(days).forEach(k => out[k] = days[k].join(", ")); return out;
+  const none = !S.progs.some(p => !p.archived);
+  const out = {}; Object.keys(days).forEach(k => out[k] = none ? "your own training" : days[k].join(", ")); return out;
 }
 function syncUpcoming() {
-  if (!S.me || !S.loaded) return; const st = S.me.settings || {}, days = upcomingDays();
+  if (!S.me || !S.loaded) return; try { const st = S.me.settings || {}, days = upcomingDays();
   if (st.upcoming && JSON.stringify(st.upcoming.days) === JSON.stringify(days)) return;
-  saveSettings({ ...st, upcoming: { made: dayKey(Date.now()), days } });
+  saveSettings({ ...st, upcoming: { made: dayKey(Date.now()), days } }); } catch (e) { console.error(e); }
 }
 
 /* ---------------- MORNING READINGS + BODY COMPOSITION (adults) ----------------
