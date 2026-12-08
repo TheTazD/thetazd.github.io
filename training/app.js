@@ -31,6 +31,7 @@ function confirmBtn(btn, label, fn) { // two-tap confirm, no dialogs
   btn.onclick = () => { if (!armed) { armed = true; btn.textContent = label; setTimeout(() => { armed = false; btn.textContent = orig; }, 3500); return; } fn(); };
 }
 const ICON = {
+  run: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="14" cy="4" r="2"/><path d="M8 21l3-6 3 2v4M6 12l3-3 4 1 3 3h3"/></svg>`,
   row: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 17h18M6 17l4-8 5 3 3-5"/><circle cx="10" cy="7" r="2"/></svg>`,
   strength: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>`,
   bench: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v3M5 6l2 2M19 6l-2 2"/><circle cx="12" cy="14" r="7"/><path d="M12 14l3-3"/></svg>`,
@@ -209,7 +210,8 @@ function weekDef(sess, n) { const ws = sess.weeks || []; return ws.find(w => w.n
 function weekLabel(p, n) { return p.weekLabels && p.weekLabels[n] ? p.weekLabels[n] : ""; }
 function schedule(p, week) {
   const ws = addDays(progStart(p), (week - 1) * 7), wd = new Date(ws).getDay(), out = [];
-  (p.sessions || []).forEach(s => (s.days || []).forEach(d => out.push({ sess: s, week, date: addDays(ws, (d - wd + 7) % 7) })));
+  (p.sessions || []).forEach(s => { if (s.weeksOnly && !s.weeksOnly.includes(week)) return; const def = (s.weeks || []).find(w => w.n === week); if (def && def.skip) return;
+    (s.days || []).forEach(d => out.push({ sess: s, week, date: addDays(ws, (d - wd + 7) % 7) })); });
   return out.sort((a, b) => a.date - b.date);
 }
 function doneLog(p, key, week) { return S.logs.find(l => l.programmeId === p.id && l.sessionKey === key && l.week === week && l.status === "done"); }
@@ -217,7 +219,7 @@ function activeLog() { return S.logs.find(l => l.status === "active"); }
 function statusOf(item) {
   const today = dayStart(Date.now());
   if (doneLog(item.prog || item.p, item.sess.key, item.week)) return "done";
-  if (item.date < today) return "missed";
+  if (item.date < today) return item.sess.optional ? "optional" : "missed";
   if (item.date === today) return "today";
   return "upcoming";
 }
@@ -237,9 +239,9 @@ function reviewInfo(p) {
 }
 function progCounts(p) {
   const w = Math.min(progWeek(p), p.weeks || 4); let planned = 0, done = 0;
-  for (let i = 1; i <= w; i++) schedule(p, i).forEach(it => { if (it.date <= dayStart(Date.now())) { planned++; if (doneLog(p, it.sess.key, i)) done++; } });
-  const total = (p.weeks || 4) * (p.sessions || []).reduce((a, s) => a + (s.days || []).length, 0);
-  const allDone = S.logs.filter(l => l.programmeId === p.id && l.status === "done").length;
+  for (let i = 1; i <= w; i++) schedule(p, i).forEach(it => { if (it.sess.optional) return; if (it.date <= dayStart(Date.now())) { planned++; if (doneLog(p, it.sess.key, i)) done++; } });
+  let total = 0; for (let i = 1; i <= (p.weeks || 4); i++) total += schedule(p, i).filter(it => !it.sess.optional).length;
+  const allDone = S.logs.filter(l => { if (l.programmeId !== p.id || l.status !== "done") return false; const ss = (p.sessions || []).find(x => x.key === l.sessionKey); return !(ss && ss.optional); }).length;
   return { planned, done, total, allDone };
 }
 function sessRoute(p, s, week) { return `#sess-${p.id}~${s.key}~${week}`; }
@@ -257,6 +259,7 @@ function topBar(title, back, sub) {
 async function render() {
   clearInterval(restTick); clearInterval(cdTimer); cdTimer = null;
   const app = $("#app"); const [view, arg] = parts();
+  document.body.dataset.c = S.me && S.me.colour && view !== "who" && view !== "pin" ? S.me.colour : "blue";
   if (!API_OK) { app.innerHTML = `<div class="card stack"><h2>Not set up yet</h2><p class="muted">Add the Supabase address and key at the top of index.html.</p></div>`; return; }
   if (view === "who" || view === "pin" || !S.uidCur && !ls.get("current", null)) {
     $("#tabs").hidden = true;
@@ -270,9 +273,9 @@ async function render() {
     if (!S.me) return;
   }
   $("#tabs").hidden = false;
-  const views = { bench: renderBench, cardio: renderCardioForm, home: renderHome, prog: renderProg, sess: renderSessPreview, live: renderLive, log: renderLog, history: renderHistory, fitness: renderFitness, pprog: renderProgProgress, me: renderMe, edit: renderEdit, rowform: renderRowForm, import: renderImport };
+  const views = { body: renderBodyForm, bench: renderBench, cardio: renderCardioForm, home: renderHome, prog: renderProg, sess: renderSessPreview, live: renderLive, log: renderLog, history: renderHistory, fitness: renderFitness, pprog: renderProgProgress, me: renderMe, edit: renderEdit, rowform: renderRowForm, import: renderImport };
   const fn = views[view] || renderHome;
-  setTab({ bench: "fitness", cardio: "home", home: "home", prog: "home", sess: "home", live: "home", pprog: "home", edit: "home", rowform: "home", import: "home", history: "history", log: "history", fitness: "fitness", me: "me" }[view] || "home");
+  setTab({ body: "fitness", bench: "fitness", cardio: "home", home: "home", prog: "home", sess: "home", live: "home", pprog: "home", edit: "home", rowform: "home", import: "home", history: "history", log: "history", fitness: "fitness", me: "me" }[view] || "home");
   fn(app, arg);
   syncPill();
 }
@@ -325,18 +328,22 @@ function todayCards(p) {
   return h;
 }
 function sessCard(p, i, st, inProg) {
-  const label = st === "missed" ? `<span class="pill warn">${inProg ? "Missed" : `Missed ${DOW[new Date(i.date).getDay()]}, catch up`}</span>` : st === "today" ? `<span class="pill live">Today</span>` : st === "done" ? `<span class="pill good">Done</span>` : inProg || !i.date ? "" : `<span class="pill">${fmtDate(i.date)}</span>`;
+  const label = st === "missed" ? `<span class="pill warn">${inProg ? "Missed" : `Missed ${DOW[new Date(i.date).getDay()]}, catch up`}</span>` : st === "today" ? `<span class="pill live">Today</span>` : st === "done" ? `<span class="pill good">Done</span>` : st === "optional" ? `<span class="pill">Optional</span>` : inProg || !i.date ? "" : `<span class="pill">${fmtDate(i.date)}</span>`;
   const wd = weekDef(i.sess, i.week);
-  const sum = i.sess.kind === "row" ? (wd.parts || []).map(x => x.part).join(" · ") : `${(i.sess.exercises || []).length} exercises`;
+  const sum = i.sess.kind === "row" ? (wd.parts || []).map(x => x.part).join(" · ") : i.sess.kind === "run" ? (wd.title || "") : `${(i.sess.exercises || []).length} exercises`;
   return `<a class="card link sess${st === "today" || st === "missed" ? " hi" : ""}" href="${sessRoute(p, i.sess, i.week)}"><span class="kind">${ICON[i.sess.kind] || ICON.free}</span><div class="meta grow"><div class="eyebrow">${inProg ? (i.date ? fmtDate(i.date) : "Any day") : `${esc(p.name)} · Week ${i.week}`}</div><h3>${esc(i.sess.name)}</h3><p class="small muted">${esc(i.sess.focus || "")}${sum ? " · " + esc(sum) : ""}</p></div>${label}</a>`;
 }
 function renderHome(app) {
   const live = activeLog();
   let h = topBar(`Hi, ${S.me.name}`, null, new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })) + `<div class="stack">`;
+  if (S.me.isAdmin) { const lb = (S.me.settings || {}).lastBackup; if (!lb || Date.now() - lb > 30 * DAY) h += `<a class="notice warn" href="#me" style="text-decoration:none;color:inherit">${lb ? "It's been over a month since the last family backup." : "The family's data hasn't been backed up yet."} <b>Back up now →</b></a>`; }
+  syncUpcoming();
+  if (isAdult()) h += morningCard(morningStatus(), false);
   if (live) h += `<a class="card link sess hi" href="#live"><span class="kind">${ICON.strength}</span><div class="meta grow"><div class="eyebrow">In progress since ${fmtTime(live.startedAt)}</div><h3>${esc(live.name)}</h3></div><span class="btn primary">Continue</span></a>`;
   const active = S.progs.filter(p => !p.archived);
   if (active.length) {
     h += `<section class="stack tight"><h2>Today's session</h2>${active.map(todayCards).join("")}</section>`;
+    h += weekCard();
     h += `<section class="stack tight"><h2>Your programmes</h2>`;
     active.forEach(p => {
       const w = progWeek(p), c = progCounts(p), rv = reviewInfo(p);
@@ -348,8 +355,9 @@ function renderHome(app) {
     h += `<div class="card flat empty stack"><h3>No programme yet</h3><p>Create your own, or import one Tiago or Claude has made for you.</p></div>`;
   }
   h += `<div class="row"><a class="btn" href="#edit-new">+ New programme</a><a class="btn" href="#import">Import a file</a><a class="btn ghost" href="#sess-free">Free session</a></div>
-    <div class="row"><a class="btn" href="#cardio">Log a run or other workout</a><a class="btn" href="#bench">Record benchmark tests</a></div></div>`;
+    <div class="row">${(S.me.settings || {}).icuKey ? `<button id="homeIcu">Get runs from Intervals.icu</button>` : ""}<a class="btn" href="#cardio">Log a run or other workout</a><a class="btn" href="#bench">Record benchmark tests</a></div></div>`;
   app.innerHTML = h;
+  const hi = $("#homeIcu"); if (hi) hi.onclick = () => icuSync(hi);
 }
 
 /* ---------------- PROGRAMME ---------------- */
@@ -399,7 +407,12 @@ function renderSessPreview(app, arg) {
   if (s.focus) h += `<p class="muted">${esc(s.focus)}</p>`;
   if (done) h += `<a class="notice" href="#log-${esc(done.id)}" style="text-decoration:none;color:inherit">Done on ${fmtDate(done.startedAt)}. <b>See the session →</b></a>`;
   if (wd.notes) h += `<div class="notice">${esc(wd.notes)}</div>`;
-  if (s.kind === "row") {
+  if (s.kind === "run") {
+    h += `<section class="card stack"><h2>${esc(wd.title || s.name)}</h2><ol class="steps" style="margin:0">${(wd.steps || []).map(x => `<li>${esc(x)}</li>`).join("")}</ol>${wd.km ? `<p class="small muted">About ${fmtNum(wd.km, 1)} km.</p>` : ""}</section>`;
+    if (wd.icu) h += `<details class="card"><summary>Workout for Intervals.icu / Garmin</summary><div class="stack" style="margin-top:8px"><pre id="icuText" style="white-space:pre-wrap;font-family:var(--mono);font-size:12px;background:var(--sunk);padding:10px;border-radius:8px;margin:0">${esc(wd.icu)}</pre><button id="icuCopy">Copy workout</button><p class="tiny muted">In Intervals.icu, open the day in the calendar, add a workout, and paste this into the workout text. It goes to the watch automatically.</p></div></details>`;
+    const k = (S.me.settings || {}).icuKey;
+    h += `<div class="sticky-foot stack tight">${k ? `<button class="primary wide" id="icuSync">Get my runs from Intervals.icu</button>` : ""}<a class="btn ${k ? "" : "primary "}wide" href="#cardio-${esc(p.id)}~${esc(key)}~${week}">Log this run by hand</a></div>`;
+  } else if (s.kind === "row") {
     h += `<div class="card"><div class="tablewrap"><table><thead><tr><th>Part</th><th>Time</th><th>Heart rate</th><th>Rate</th></tr></thead><tbody>${(wd.parts || []).map(x => `<tr><td><b>${esc(x.part)}</b></td><td>${esc(x.time)}</td><td>${esc(x.hr)}</td><td>${esc(x.rate)}</td></tr>`).join("")}</tbody></table></div></div>`;
     h += `<p class="small muted">Row on the machine with Ergzone running, then bring the result in: import the Ergzone file (ask Claude to "sync my rows"), or type it in.</p>`;
     h += `<div class="sticky-foot stack tight"><a class="btn primary wide" href="#rowform-${esc(p.id)}~${esc(key)}~${week}">Log this row by hand</a><a class="btn wide" href="#import">Import Ergzone file</a></div>`;
@@ -414,6 +427,8 @@ function renderSessPreview(app, arg) {
   h += `</div>`;
   app.innerHTML = h;
   const st = $("#start"); if (st) st.onclick = () => startStrength(p, s, week);
+  const cp = $("#icuCopy"); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(wd.icu); toast("Copied"); } catch { const r = document.createRange(); r.selectNodeContents($("#icuText")); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast("Selected: tap Copy"); } };
+  const sy = $("#icuSync"); if (sy) sy.onclick = () => icuSync(sy);
 }
 function startStrength(p, s, week) {
   if (activeLog()) { location.hash = "live"; return; }
@@ -519,6 +534,72 @@ function bindCooldown(log) {
   $("#cdSkip").onclick = () => { left = CD_SECS; i++; if (i >= steps.length) { clearInterval(cdTimer); cdTimer = null; $("#cdNow").hidden = true; return; } show(); };
 }
 
+/* ---------------- BACKUP ---------------- */
+async function familyBackup(btn) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const data = await api("fit_export_all", { p_token: S.token });
+    const name = `set-and-pulse-backup-${dayKey(Date.now())}.json`;
+    const file = new File([JSON.stringify(data)], name, { type: "application/json" });
+    let saved = false;
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: "Set & Pulse backup" }); saved = true; } catch (e) { if (e.name === "AbortError") { btn.disabled = false; btn.textContent = label; return; } }
+    }
+    if (!saved) { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
+    saveSettings({ ...(S.me.settings || {}), lastBackup: Date.now() });
+    toast(`Backup ready: ${plural(data.logs.length, "session")}, ${plural(data.programmes.length, "programme")}. Choose Save to Files.`);
+    render();
+  } catch (e) { toast(e.offline ? "No connection." : e.message === "Could not find the function public.fit_export_all(p_token) in the schema cache" || /fit_export_all/.test(e.message) ? "Run the backup script in Supabase first." : e.message); }
+  btn.disabled = false; btn.textContent = label;
+}
+let restoreData = null;
+async function familyRestore(text) {
+  const msg = $("#bkMsg");
+  try { restoreData = JSON.parse(text); if (restoreData.format !== "setpulse-backup") throw new Error(); } catch { msg.textContent = "That file isn't a Set & Pulse backup."; msg.style.color = "var(--pulse)"; return; }
+  msg.style.color = ""; msg.innerHTML = `Backup from ${esc(fmtDate(Date.parse(restoreData.exportedAt)))}: ${plural(restoreData.logs.length, "session")}, ${plural(restoreData.programmes.length, "programme")}. Restoring adds anything missing and puts back the saved versions. It never deletes anything. <button id="bkConfirm" class="pulse" style="margin-top:6px">Restore now</button>`;
+  $("#bkConfirm").onclick = async () => { try { const r = await api("fit_restore_all", { p_token: S.token, p_backup: restoreData }); msg.textContent = `Restored ${plural(r.logs, "session")} and ${plural(r.programmes, "programme")}. Reloading…`; S.loaded = false; setTimeout(() => location.reload(), 1200); } catch (e) { msg.textContent = e.message; msg.style.color = "var(--pulse)"; } };
+}
+
+/* ---------------- INTERVALS.ICU ---------------- */
+function matchRun(t) {
+  const day = dayStart(t);
+  for (const p of S.progs) { const w = progWeek(p, t); if (w < 1 || w > (p.weeks || 4)) continue;
+    const sch = schedule(p, w).filter(i => i.sess.kind === "run");
+    const same = sch.find(i => i.date === day && !doneLog(p, i.sess.key, w)); if (same) return { p, s: same.sess, w };
+    const open = sch.find(i => !i.sess.optional && !doneLog(p, i.sess.key, w) && i.date <= day + DAY && i.date >= day - 3 * DAY); if (open) return { p, s: open.sess, w }; }
+  return null;
+}
+async function icuSync(btn) {
+  const key = (S.me.settings || {}).icuKey; if (!key) return toast("Add your Intervals.icu API key under Me first.");
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "Getting runs…";
+  const auth = { Authorization: "Basic " + btoa("API_KEY:" + key) };
+  try {
+    const oldest = dayKey(Date.now() - 21 * DAY), newest = dayKey(Date.now() + DAY);
+    const res = await fetch(`https://intervals.icu/api/v1/athlete/0/activities?oldest=${oldest}&newest=${newest}`, { headers: auth });
+    if (res.status === 401 || res.status === 403) throw new Error("Intervals.icu didn't accept the API key. Check it under Me.");
+    if (!res.ok) throw new Error("Intervals.icu answered with an error (" + res.status + ").");
+    const acts = (await res.json()).filter(a => /run/i.test(a.type || ""));
+    let added = 0;
+    for (const a of acts) {
+      const id = "icu-" + a.id; if (S.logs.find(l => l.id === id)) continue;
+      const t = Date.parse(a.start_date || a.start_date_local); const secs = Math.round(a.moving_time || a.elapsed_time || 0); if (!t || !secs) continue;
+      const m = matchRun(t);
+      const log = { id, kind: "cardio", status: "done", programmeId: m ? m.p.id : "", planName: m ? m.p.name : "", sessionKey: m ? m.s.key : "", week: m ? m.w : 0, name: m ? (weekDef(m.s, m.w).title || m.s.name) : (a.name || "Run"),
+        startedAt: t, endedAt: t + Math.round(a.elapsed_time || secs) * 1000, sets: [], exercises: [], hr: [], hrT0: 0, notes: "",
+        cardio: { type: "Run", seconds: secs, km: Math.round((a.distance || 0) / 10) / 100, avgHr: Math.round(a.average_heartrate || 0), maxHr: Math.round(a.max_heartrate || 0), source: "Intervals.icu" } };
+      try { // heart rate through the run, every 5 s
+        const sr = await fetch(`https://intervals.icu/api/v1/activity/${encodeURIComponent(a.id)}/streams.json?types=time,heartrate`, { headers: auth });
+        if (sr.ok) { const streams = await sr.json(); const T = (streams.find(x => x.type === "time") || {}).data || [], H = (streams.find(x => x.type === "heartrate") || {}).data || []; const flat = []; let last = -5;
+          for (let i = 0; i < Math.min(T.length, H.length); i++) if (H[i] > 0 && T[i] - last >= 5) { flat.push(T[i], Math.round(H[i])); last = T[i]; }
+          if (flat.length > 4) { log.hrT0 = t; log.hr = flat; } }
+      } catch { }
+      saveLog(log); added++;
+    }
+    toast(added ? `${plural(added, "run")} added` : "No new runs in the last 3 weeks"); render();
+  } catch (e) { toast(e.message === "Failed to fetch" ? "Couldn't reach Intervals.icu. Check your connection." : e.message); }
+  btn.disabled = false; btn.textContent = label;
+}
+
 /* ---------------- ROW FORM ---------------- */
 function renderRowForm(app, arg) {
   let p = null, s = null, week = 0, date = Date.now();
@@ -573,7 +654,7 @@ function importData(obj) {
 }
 function renderImport(app) {
   app.innerHTML = topBar("Import a file", "#home") + `<div class="stack">
-    <p class="muted">For rowing sessions from Ergzone, or a programme someone made for you. Ask Claude to "sync my rows" and it will give you a file to bring in here.</p>
+    <p class="muted">For rowing sessions from Ergzone, or a programme someone made for you. Claude checks Ergzone twice a day (12:41 and 21:41) and sends you a file when there's a new row. You can also ask Claude to "sync my rows" any time.</p>
     <label class="btn primary wide">Choose file<input type="file" id="impFile" accept=".json,application/json,text/plain" hidden></label>
     <details><summary>Or paste the file's contents</summary><div class="stack" style="margin-top:8px"><textarea id="impText" placeholder='{"format":"setpulse-import", ...}'></textarea><button id="impGo">Import</button></div></details>
     <div id="impOut"></div></div>`;
@@ -622,7 +703,7 @@ function renderLog(app, id) {
   }
   if (st) {
     h += `<section class="card stack"><div class="row between"><h3>Heart rate</h3><span class="pill hr">${hrSeries(log).length} readings</span></div><div class="chart" id="hrChart"></div>
-      <p class="small muted">${row ? (target ? `The band shows your target, ${target[0]}–${target[1]} bpm.` : "") : "Shaded bands mark each set you logged."} Tap the chart for details.</p></section>`;
+      <p class="small muted">${row ? (target ? `The band shows your target, ${target[0]}–${target[1]} bpm.` : "") : (log.sets || []).length ? "Shaded bands mark each set you logged." : ""} Tap the chart for details.</p></section>`;
     if (row && row.spm && row.spm.length > 4) h += `<section class="card stack"><h3>Stroke rate</h3><div class="chart" id="spmChart"></div></section>`;
     h += `<section class="card stack"><div class="row between"><h3>Time in zones</h3><span class="small muted">max HR ${maxHr()}${S.me.settings && S.me.settings.maxHr ? "" : " (default)"}</span></div><div class="zones">
       ${ZONES.map((z, k) => `<div class="zone"><span>${z[2]} <span class="muted small">${Math.round(z[0] * maxHr())}${k < 4 ? "–" + Math.round(z[1] * maxHr()) : "+"}</span></span><div class="zb"><i style="width:${Math.min(100, st.zmin[k] / Math.max(.01, st.minutes) * 100)}%"></i></div><span class="num small" style="text-align:right">${fmtNum(st.zmin[k], 1)} min</span></div>`).join("")}</div>
@@ -637,9 +718,10 @@ function renderLog(app, id) {
       ${st ? `<p class="small muted">Peak is your highest heart rate during the set. Drop 60s is how far it fell a minute later: a bigger drop means quicker recovery.</p>` : ""}</section>`;
   }
   // re-assign to a programme session
-  const opts = []; S.progs.forEach(pp => { const w = progWeek(pp, log.startedAt); if (w >= 1 && w <= (pp.weeks || 4)) (pp.sessions || []).filter(x => x.kind === (log.kind === "row" ? "row" : "strength")).forEach(x => opts.push({ v: `${pp.id}~${x.key}~${w}`, t: `${pp.name}: ${x.name}, week ${w}` })); });
-  if (opts.length && log.kind !== "cardio") h += `<label class="f">Counts as<select id="assign"><option value="">Not part of a programme</option>${opts.map(o => `<option value="${esc(o.v)}" ${o.v === `${log.programmeId}~${log.sessionKey}~${log.week}` ? "selected" : ""}>${esc(o.t)}</option>`).join("")}</select></label>`;
-  if (!st || log.kind !== "row" || !row || row.source === "manual") h += hrImportCard(log, end, !!st);
+  const opts = []; S.progs.forEach(pp => { const w = progWeek(pp, log.startedAt); if (w >= 1 && w <= (pp.weeks || 4)) (pp.sessions || []).filter(x => x.kind === (log.kind === "row" ? "row" : log.kind === "cardio" ? "run" : "strength")).forEach(x => opts.push({ v: `${pp.id}~${x.key}~${w}`, t: `${pp.name}: ${x.name}, week ${w}` })); });
+  if (opts.length) h += `<label class="f">Counts as<select id="assign"><option value="">Not part of a programme</option>${opts.map(o => `<option value="${esc(o.v)}" ${o.v === `${log.programmeId}~${log.sessionKey}~${log.week}` ? "selected" : ""}>${esc(o.t)}</option>`).join("")}</select></label>`;
+  if (!st || (log.kind === "row" && row && row.source === "manual") || log.kind === "strength" || !log.kind || (log.cardio && log.cardio.source !== "Intervals.icu")) h += hrImportCard(log, end, !!st);
+  if (log.kind === "cardio" || log.kind === "row") h += cooldownCard(log);
   h += `<label class="f">Notes<textarea id="lnotes" style="font-family:var(--body);font-size:14px;min-height:60px">${esc(log.notes || "")}</textarea></label>`;
   h += `<button class="ghost danger" id="delLog">Delete this session</button></div>`;
   app.innerHTML = h;
@@ -648,6 +730,7 @@ function renderLog(app, id) {
   const a = $("#assign"); if (a) a.onchange = () => { const v = a.value; if (!v) { log.programmeId = ""; log.sessionKey = ""; log.week = 0; log.planName = ""; } else { const [pid, key, w] = v.split("~"); const pp = S.progs.find(x => x.id === pid); const ss = pp.sessions.find(x => x.key === key); log.programmeId = pid; log.sessionKey = key; log.week = +w; log.planName = pp.name; log.name = ss.name; } saveLog(log); toast("Updated"); render(); };
   let nt; $("#lnotes").oninput = e => { clearTimeout(nt); nt = setTimeout(() => { log.notes = e.target.value; saveLog(log); }, 800); };
   bindHrImport(log, end);
+  if ($("#cdCard")) bindCooldown(log);
   confirmBtn($("#delLog"), "Tap again to delete for good", () => { deleteLog(log.id); location.hash = "history"; });
 }
 function hrImportCard(log, end, has) {
@@ -669,12 +752,19 @@ function bindHrImport(log, end) {
     log.hrT0 = t0; log.hr = flat; saveLog(log); toast(`${res.kept.length} heart rate readings added`); render();
   };
   b.onclick = () => go($("#hrPaste").value);
+  const run = $("#hrRun"); if (run) run.addEventListener("click", () => ls.set("hrPending", { id: log.id, t: Date.now() }));
+  const pend = ls.get("hrPending", null); if (pend && pend.id === log.id && Date.now() - pend.t < 15 * 60000) highlightPaste();
   $("#hrClip").onclick = async () => {
-    try { const text = await navigator.clipboard.readText(); if (!text.trim()) throw new Error("empty"); go(text); }
+    try { const text = await navigator.clipboard.readText(); if (!text.trim()) throw new Error("empty"); ls.del("hrPending"); go(text); }
     catch (e) { const msg = $("#hrMsg"); msg.style.color = "var(--pulse)"; msg.textContent = e.message === "empty" ? "The clipboard is empty. Run the shortcut first." : "This phone didn't allow reading the clipboard. Open \"Paste or choose a file by hand\", press and hold in the box, and tap Paste."; }
   };
   $("#hrFile").onchange = e => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => go(String(rd.result)); rd.readAsText(f); };
 }
+function highlightPaste() {
+  const c = $("#hrClip"); if (!c) return;
+  c.scrollIntoView({ block: "center" }); c.style.outline = "3px solid var(--pulse)"; c.style.outlineOffset = "3px"; c.textContent = "2. Paste heart rate (ready)";
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; const pend = ls.get("hrPending", null); if (pend && location.hash === "#log-" + pend.id && Date.now() - pend.t < 15 * 60000) highlightPaste(); });
 function shortcutName() { return (S.me && S.me.settings && S.me.settings.shortcutName) || "Workout HR"; }
 function shortcutHelp() {
   return `<details><summary>Set up the heart rate shortcut</summary><div class="stack small" style="margin-top:8px">
@@ -684,6 +774,7 @@ function shortcutHelp() {
     <li><b>Text</b>: insert <i>Health Samples</i>, tap it, choose <b>Start Date</b>, format <b>ISO 8601</b> with time. New line, type <code>---</code>, new line, insert <i>Health Samples</i> again and choose <b>Value</b>.</li>
     <li><b>Copy to Clipboard</b>. No Repeat needed, so it runs in seconds.</li>
     <li><b>Show Alert</b>: "Heart rate ready. Go back to Set &amp; Pulse and tap Paste heart rate." Turn off Show Cancel Button.</li>
+    <li>Coming back to Set &amp; Pulse, the Paste button is already highlighted on the session you started from.</li>
     <li>First run: allow Health access. If it says it can't share that many items, turn on Settings → Apps → Shortcuts → Advanced → Allow Sharing Large Amounts of Data.</li>
   </ol><p>You get all the times, a line with <code>---</code>, then all the heart rates. The older one-line-per-reading format (<code>2026-11-24T21:26:41Z,93</code>) works too.</p></div></details>`;
 }
@@ -832,11 +923,11 @@ function renderProgProgress(app, id) {
     <div class="stat"><div class="eyebrow">Next review</div><div class="v">${rv.days}<small> days</small></div><div class="tiny muted">${fmtDate(rv.date)}</div></div>
     <div class="stat"><div class="eyebrow">Kept up</div><div class="v">${c.planned ? fmtNum(c.done / c.planned * 100) : "–"}<small>%</small></div><div class="tiny muted">${c.done} of ${c.planned} due so far</div></div></div>`;
   // grid
-  const keys = (p.sessions || []).filter(s => (s.days || []).length);
+  const keys = (p.sessions || []).filter(s => (s.days || []).length && !s.optional);
   h += `<section class="card stack"><h3>Sessions done</h3><div class="tablewrap"><table><thead><tr><th>Week</th>${keys.map(s => `<th class="c">${esc(s.name)}</th>`).join("")}</tr></thead><tbody>`;
   for (let i = 1; i <= weeks; i++) {
     h += `<tr><td>${i}${weekLabel(p, i) ? ` <span class="tiny muted">${esc(weekLabel(p, i))}</span>` : ""}</td>`;
-    keys.forEach(s => { const it = schedule(p, i).find(x => x.sess.key === s.key); const st = it ? statusOf({ ...it, p }) : "upcoming"; const dl = doneLog(p, s.key, i);
+    keys.forEach(s => { const it = schedule(p, i).find(x => x.sess.key === s.key); if (!it && !doneLog(p, s.key, i)) { h += `<td class="c tiny muted">–</td>`; return; } const st = it ? statusOf({ ...it, p }) : "upcoming"; const dl = doneLog(p, s.key, i);
       h += `<td class="c">${dl ? `<a href="#log-${esc(dl.id)}" aria-label="Done"><span class="dot done"></span></a>` : `<span class="dot ${st}" title="${st}"></span>`}</td>`; });
     h += `</tr>`;
   }
@@ -888,8 +979,191 @@ function benchValue(b, k) {
   const v = b[k]; return v === "" || v == null || isNaN(+v) || +v <= 0 ? null : +v;
 }
 function benchLogs() { return S.logs.filter(l => l.kind === "bench" && l.status === "done").sort((a, b) => a.startedAt - b.startedAt); }
+const COLOURS = ["blue", "coral", "violet", "green", "teal", "pink", "gold"];
+/* ---------------- WEEKLY SUMMARY + PERSONAL BESTS ---------------- */
+function weekStartOf(ms) { const d = dayStart(ms); return addDays(d, -((new Date(d).getDay() + 6) % 7)); } // Monday
+function personalBests(t0, t1) { // new bests set between t0 and t1, compared with everything before
+  const out = [], best = {};
+  const consider = (key, label, v, text, l, up = true) => {
+    if (v == null || !(v > 0)) return; const b = best[key], better = b == null || (up ? v > b.v + 1e-9 : v < b.v - 1e-9);
+    if (b != null && better && l.startedAt >= t0 && l.startedAt < t1) out.push({ label, text, prev: b.text, id: l.id, t: l.startedAt });
+    if (better) best[key] = { v, text };
+  };
+  S.logs.filter(l => l.status === "done").sort((a, b) => a.startedAt - b.startedAt).forEach(l => {
+    if (l.kind === "strength" || !l.kind) { const per = {}; (l.sets || []).forEach(x => { const v = x.measure === "secs" ? x.reps : x.measure === "band" ? eqReps(x.reps, x.band) : (e1rm(x.weight, x.reps) || x.reps); if (!per[x.exName] || v > per[x.exName].v) per[x.exName] = { v, x }; });
+      Object.entries(per).forEach(([n, o]) => consider("ex:" + n, n, o.v, setText(o.x), l)); }
+    if (l.kind === "row" && l.row && l.row.distance > 0) { consider("row:dist", "Longest row", l.row.distance, `${fmtNum(l.row.distance)} m`, l);
+      if (l.row.seconds >= 600) consider("row:pace", "Row distance per minute (10 min+)", l.row.distance / l.row.seconds * 60, `${fmtNum(l.row.distance / l.row.seconds * 60, 1)} m/min`, l); }
+    if (l.kind === "cardio" && l.cardio && l.cardio.type === "Run" && l.cardio.km > 0) { consider("run:km", "Longest run", l.cardio.km, `${fmtNum(l.cardio.km, 1)} km`, l);
+      if (l.cardio.km >= 3) consider("run:pace", "Fastest run pace (3 km+)", l.cardio.seconds / l.cardio.km, `${paceKm(l.cardio.seconds, l.cardio.km)} /km`, l, false); }
+    if (l.kind === "bench") MEASURES.filter(m => m.up !== null && m.k !== "rhr").forEach(m => { const v = benchValue(l.bench, m.k); consider("b:" + m.k, m.name.replace("*", ""), v, `${fmtNum(v, m.dec || 0)}${m.short ? " " + m.short : ""}`, l, m.up); });
+  });
+  return out;
+}
+function weekSummary(ws) {
+  const we = addDays(ws, 7), today = dayStart(Date.now()); let planned = 0, done = 0, due = 0;
+  S.progs.filter(p => !p.archived).forEach(p => { const a = Math.max(1, progWeek(p, ws)), b = Math.min(p.weeks || 4, progWeek(p, we - 1));
+    for (let w = a; w <= b; w++) schedule(p, w).forEach(it => { if (it.date < ws || it.date >= we || it.sess.optional) return; planned++; if (it.date <= today) due++; if (doneLog(p, it.sess.key, w)) done++; }); });
+  const logs = S.logs.filter(l => l.status === "done" && l.startedAt >= ws && l.startedAt < we);
+  const mins = logs.reduce((a, l) => a + ((l.endedAt || l.startedAt) - l.startedAt) / 60000, 0);
+  return { ws, we, planned, done, due, sessions: logs.length, mins, pbs: personalBests(ws, we) };
+}
+const fmtMins = m => m >= 60 ? `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, "0")} m` : `${Math.round(m)} min`;
+const weekRange = ws => `${fmtShort(ws)} – ${fmtShort(addDays(ws, 6))}`;
+function weekCard() {
+  const tw = weekSummary(weekStartOf(Date.now())), lw = weekSummary(addDays(weekStartOf(Date.now()), -7));
+  if (!tw.planned && !tw.sessions && !lw.sessions) return "";
+  const allDone = tw.planned && tw.done >= tw.planned;
+  let h = `<section class="card stack"><div class="row between nowrap"><h3>This week</h3><span class="small muted">${weekRange(tw.ws)}</span></div>
+    <div class="stats"><div class="stat"><div class="eyebrow">Planned</div><div class="v">${tw.done}<small> of ${tw.planned}</small></div></div><div class="stat"><div class="eyebrow">Time</div><div class="v" style="font-size:20px">${fmtMins(tw.mins)}</div></div><div class="stat"><div class="eyebrow">New bests</div><div class="v">${tw.pbs.length}</div></div></div>`;
+  if (tw.planned) h += `<div class="bar" style="height:6px;border-radius:3px;background:var(--sunk);overflow:hidden"><div style="height:100%;width:${Math.round(Math.min(1, tw.done / tw.planned) * 100)}%;background:var(--good)"></div></div>`;
+  if (allDone) h += `<p class="small"><b style="color:var(--good)">Every planned session done this week.</b></p>`;
+  else if (tw.due > tw.done) h += `<p class="small muted">${plural(tw.due - tw.done, "session")} due so far still to do.</p>`;
+  if (tw.pbs.length) h += `<div class="list">${tw.pbs.slice(-4).reverse().map(b => `<a class="row between nowrap" href="#log-${esc(b.id)}" style="text-decoration:none;color:inherit"><span class="small">🏅 ${esc(b.label)}</span><b class="small">${esc(b.text)}</b></a>`).join("")}</div>`;
+  if (lw.planned || lw.sessions) h += `<p class="small muted" style="border-top:1px solid var(--line);padding-top:8px">Last week: ${lw.planned ? `${lw.done} of ${lw.planned} planned` : plural(lw.sessions, "session")} · ${fmtMins(lw.mins)}${lw.pbs.length ? ` · ${plural(lw.pbs.length, "new best")}` : ""}</p>`;
+  return h + `</section>`;
+}
+function weeksSection() {
+  const t = weekStartOf(Date.now()), rows = [];
+  for (let i = 0; i < 8; i++) { const w = weekSummary(addDays(t, -7 * i)); if (w.planned || w.sessions) rows.push(w); }
+  if (!rows.length) return "";
+  const recent = personalBests(Date.now() - 28 * DAY, Infinity);
+  return `<section class="card stack"><h3>Week by week</h3><div class="tablewrap"><table><thead><tr><th>Week of</th><th class="r">Planned</th><th class="r">Sessions</th><th class="r">Time</th><th class="r">Bests</th></tr></thead><tbody>${rows.map(w => `<tr><td>${fmtShort(w.ws)}</td><td class="r">${w.planned ? `${w.done}/${w.planned}` : "–"}</td><td class="r">${w.sessions}</td><td class="r">${fmtMins(w.mins)}</td><td class="r">${w.pbs.length || "–"}</td></tr>`).join("")}</tbody></table></div>
+    ${recent.length ? `<div class="eyebrow">New bests, last 4 weeks</div><div class="list">${recent.reverse().map(b => `<a class="row between nowrap" href="#log-${esc(b.id)}" style="text-decoration:none;color:inherit;padding:4px 0;border-top:1px solid var(--line)"><span class="small">${esc(b.label)} <span class="tiny muted">${fmtShort(b.t)}</span></span><span class="small"><b>${esc(b.text)}</b> <span class="tiny muted">was ${esc(b.prev)}</span></span></a>`).join("")}</div>` : ""}
+    <p class="tiny muted">Weeks run Monday to Sunday. Planned counts your programme sessions (not optional ones). A best is your best-ever set on an exercise (by estimated one-rep max, or reps for bodyweight and timed exercises), your longest or fastest row or run, or a better benchmark test.</p></section>`;
+}
+/* The next 2 weeks' plan, kept in settings so the phone's morning notification can say what's on. */
+function upcomingDays() {
+  const t0 = dayStart(Date.now()), days = {}; for (let i = 0; i < 14; i++) days[dayKey(addDays(t0, i))] = [];
+  S.progs.filter(p => !p.archived).forEach(p => {
+    for (let w = 1; w <= (p.weeks || 4); w++) schedule(p, w).forEach(it => { const k = dayKey(it.date); if (days[k] && !doneLog(p, it.sess.key, w)) days[k].push(it.sess.name + (it.sess.optional ? " (optional)" : "")); });
+    const tp = todayPlan(p); if (tp.state === "on") tp.missed.forEach(i => days[dayKey(t0)].push("catch up " + i.sess.name));
+  });
+  const out = {}; Object.keys(days).forEach(k => out[k] = days[k].join(", ")); return out;
+}
+function syncUpcoming() {
+  if (!S.me || !S.loaded) return; const st = S.me.settings || {}, days = upcomingDays();
+  if (st.upcoming && JSON.stringify(st.upcoming.days) === JSON.stringify(days)) return;
+  saveSettings({ ...st, upcoming: { made: dayKey(Date.now()), days } });
+}
+
+/* ---------------- MORNING READINGS + BODY COMPOSITION (adults) ----------------
+   Stored as logs with status "reading", so they never count as sessions or show in History. */
+function isAdult() { const a = ageNow(); return a != null ? a >= 18 : !["victoria", "duarte"].includes(S.me && S.me.id); }
+function readings(kind) { return S.logs.filter(l => l.kind === kind && l.status === "reading" && l[kind]).sort((a, b) => a.startedAt - b.startedAt); }
+const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+function morningStatus() {
+  const ms = readings("morning"); if (!ms.length) return null;
+  const last = ms[ms.length - 1], m = last.morning;
+  const base = ms.filter(l => l !== last && l.startedAt < last.startedAt && l.startedAt >= last.startedAt - 7.5 * DAY);
+  const hB = base.map(l => +l.morning.hrv).filter(v => v > 0), rB = base.map(l => +l.morning.rhr).filter(v => v > 0);
+  const r = { last, date: m.date || dayKey(last.startedAt), isToday: (m.date || dayKey(last.startedAt)) === dayKey(Date.now()), hrv: +m.hrv || null, rhr: +m.rhr || null, need: Math.max(0, 3 - Math.max(hB.length, rB.length)), flags: [] };
+  if (hB.length >= 3) { r.hrvBase = avg(hB); const sd = Math.sqrt(hB.reduce((x, v) => x + (v - r.hrvBase) ** 2, 0) / (hB.length - 1)); r.hrvLow = r.hrvBase - Math.max(sd, r.hrvBase * .07); }
+  if (rB.length >= 3) r.rhrBase = avg(rB);
+  if (r.hrv && r.hrvLow != null && r.hrv < r.hrvLow) r.flags.push(`HRV ${fmtNum(r.hrv)} ms is below your usual ${fmtNum(r.hrvBase)}`);
+  if (r.rhr && r.rhrBase != null && r.rhr >= r.rhrBase + 5) r.flags.push(`resting heart rate ${fmtNum(r.rhr)} is ${fmtNum(r.rhr - r.rhrBase)} above your usual ${fmtNum(r.rhrBase)}`);
+  return r;
+}
+function morningText(r) {
+  const bits = [];
+  if (r.hrv) bits.push(`HRV <b>${fmtNum(r.hrv)}</b> ms${r.hrvBase != null ? ` <span class="muted">(usual ${fmtNum(r.hrvBase)})</span>` : ""}`);
+  if (r.rhr) bits.push(`Resting HR <b>${fmtNum(r.rhr)}</b> bpm${r.rhrBase != null ? ` <span class="muted">(usual ${fmtNum(r.rhrBase)})</span>` : ""}`);
+  return bits.join(" · ");
+}
+function morningCard(r, full) {
+  if (!r) return "";
+  const when = r.isToday ? "This morning" : `Last reading ${fmtShort(r.last.startedAt)}`;
+  if (r.flags.length && (r.isToday || full)) return `<div class="notice warn"><b>${r.isToday ? "Go easy today." : "Go-easy day (" + fmtShort(r.last.startedAt) + ")."}</b> Your ${r.flags.join(", and your ")}. That can mean poor sleep, stress, illness coming on or tiredness from training. Keep today's session light (lighter weights, an easy row or a walk), or move it to tomorrow.<p class="small" style="margin-top:6px">${when}: ${morningText(r)}</p></div>`;
+  if (!r.isToday && !full) return "";
+  return `<div class="card flat"><div class="eyebrow">${when}</div><p class="small" style="margin-top:4px">${morningText(r)}</p><p class="tiny muted">${r.need ? `Building your usual level: ${plural(r.need, "more morning")} needed before the app can say when to go easy.` : "Within your usual range: good to train as planned."}</p></div>`;
+}
+const BODY = [
+  { k: "weight", name: "Weight", unit: "kg", dec: 1 }, { k: "bmi", name: "BMI", unit: "", dec: 1 }, { k: "fat", name: "Body fat", unit: "%", dec: 1 },
+  { k: "muscle", name: "Muscle", unit: "%", dec: 1 }, { k: "water", name: "Water", unit: "%", dec: 1 }, { k: "bone", name: "Bone", unit: "kg", dec: 1 }
+];
+function bodySection() {
+  const bs = readings("body");
+  let h = `<section class="card stack"><div class="row between nowrap"><h3>Body composition</h3><a class="btn" href="#body">Add reading</a></div>`;
+  if (!bs.length) return h + `<p class="small muted">Copy the numbers from your scale after you weigh in. For readings you can compare, weigh at the same time each morning: after the toilet, before eating or drinking, barefoot on the same spot.</p></section>`;
+  h += `<div class="tablewrap"><table><thead><tr><th></th><th class="r">Latest</th><th class="r">Change</th></tr></thead><tbody>${BODY.map(b => { const has = bs.filter(l => l.body[b.k] > 0); if (!has.length) return ""; const fv = has[0].body[b.k], lv = has[has.length - 1].body[b.k]; const d = has.length > 1 ? lv - fv : null; return `<tr><td>${b.name}</td><td class="r">${fmtNum(lv, b.dec)}${b.unit ? `<span class="tiny muted"> ${b.unit}</span>` : ""}</td><td class="r">${d == null ? "–" : (d > 0 ? "+" : d < 0 ? "−" : "") + fmtNum(Math.abs(d), b.dec)}</td></tr>`; }).join("")}</tbody></table></div>
+    <p class="tiny muted">Latest ${fmtDate(bs[bs.length - 1].startedAt)}${bs.length > 1 ? `; change since your first reading on ${fmtDate(bs[0].startedAt)}` : ""}. Home scales estimate fat, muscle, water and bone from a small electrical current, so a glass of water or a workout can move them a lot. Watch the trend over several weeks, not single days. Bone is an estimate of the mineral weight of your skeleton; it barely changes.</p>
+    <select id="bodyPick" aria-label="Measure">${BODY.filter(b => bs.some(l => l.body[b.k] > 0)).map(b => `<option value="${b.k}">${b.name}</option>`).join("")}</select><div class="chart" id="bodyChart"></div>
+    <div class="list">${bs.slice(-5).reverse().map(l => `<a class="row between nowrap" href="#body-${esc(l.id)}" style="text-decoration:none;color:inherit;padding:6px 0;border-top:1px solid var(--line)"><span>${fmtDate(l.startedAt)}</span><span class="small muted">${fmtNum(l.body.weight, 1)} kg${l.body.fat > 0 ? ` · ${fmtNum(l.body.fat, 1)}% fat` : ""}</span></a>`).join("")}</div></section>`;
+  return h;
+}
+function bindBody() {
+  const bp = $("#bodyPick"); if (!bp) return;
+  const draw = () => { const b = BODY.find(x => x.k === bp.value); drawLine($("#bodyChart"), readings("body").filter(l => l.body[b.k] > 0).map(l => ({ label: fmtShort(l.startedAt), v: +l.body[b.k] })), { fmt: v => fmtNum(v, b.dec), unit: b.unit, color: "var(--accent)" }); };
+  bp.onchange = draw; draw();
+}
+function morningSection() {
+  const ms = readings("morning"), r = morningStatus();
+  let h = `<section class="card stack"><h3>Morning readings</h3>`;
+  if (!ms.length) return h + `<p class="small muted">Your heart rate variability (HRV) and resting heart rate, sent from your iPhone each morning when you stop your alarm. Set it up under <a href="#me">Me</a>.</p></section>`;
+  h += morningCard(r, true);
+  const recent = ms.filter(l => l.startedAt > Date.now() - 42 * DAY);
+  h += `<div><div class="eyebrow">HRV, last 6 weeks (ms, higher is usually better)</div><div class="chart" id="mHrv"></div></div><div><div class="eyebrow">Resting heart rate, last 6 weeks (bpm, lower is usually better)</div><div class="chart" id="mRhr"></div></div>
+    <p class="tiny muted">The app compares each morning with your previous 7 mornings. It flags a go-easy day when HRV is clearly below your usual level, or resting heart rate is 5 or more above it. One low morning isn't a problem; several in a row are worth taking seriously. These are training guides, not medical advice.</p></section>`;
+  return h;
+}
+function bindMorning() {
+  if (!$("#mHrv")) return; const recent = readings("morning").filter(l => l.startedAt > Date.now() - 42 * DAY);
+  drawLine($("#mHrv"), recent.filter(l => l.morning.hrv > 0).map(l => ({ label: fmtShort(l.startedAt), v: +l.morning.hrv })), { fmt: v => fmtNum(v), unit: "ms", color: "var(--accent)" });
+  drawLine($("#mRhr"), recent.filter(l => l.morning.rhr > 0).map(l => ({ label: fmtShort(l.startedAt), v: +l.morning.rhr })), { fmt: v => fmtNum(v), unit: "bpm", color: "var(--pulse)" });
+}
+function renderBodyForm(app, id) {
+  const ed = id ? S.logs.find(l => l.id === id && l.kind === "body") : null; const b = ed ? ed.body : {};
+  const ht = +((S.me.settings || {}).heightCm) || 0;
+  const f = (k, label, mode = "decimal") => `<label class="f grow">${label}<input id="b_${k}" inputmode="${mode}" value="${b[k] > 0 ? b[k] : ""}"></label>`;
+  app.innerHTML = topBar(ed ? "Scale reading" : "Add a scale reading", "#fitness", "Copy the numbers from your scale") + `<form class="stack" id="bf">
+    <label class="f">Date<input type="date" id="b_date" value="${dayKey(ed ? ed.startedAt : Date.now())}"></label>
+    <div class="row nowrap">${f("weight", "Weight (kg)")}${f("bmi", "BMI")}</div>
+    <div class="row nowrap">${f("fat", "Body fat %")}${f("muscle", "Muscle %")}</div>
+    <div class="row nowrap">${f("water", "Water %")}${f("bone", "Bone (kg)")}</div>
+    <p class="small muted">${ht ? `Leave BMI blank and the app works it out from your height (${ht} cm).` : `Copy BMI from the scale, or add your height under <a href="#me">Me</a> and the app works it out.`} Only weight is needed; fill in whatever else the scale shows.</p>
+    <button class="primary wide" type="submit">Save reading</button>${ed ? `<button type="button" class="ghost danger" id="bDel">Delete this reading</button>` : ""}</form>`;
+  $("#bf").onsubmit = e => {
+    e.preventDefault(); const g = k => { const v = parseFloat(String($("#b_" + k).value).replace(",", ".")); return v > 0 ? v : 0; };
+    const body = {}; BODY.forEach(x => body[x.k] = g(x.k));
+    if (!(body.weight >= 20 && body.weight <= 300)) return toast("Enter your weight in kg.");
+    if (["fat", "muscle", "water"].some(k => body[k] > 100)) return toast("Percentages must be 100 or less.");
+    if (!body.bmi && ht >= 100) body.bmi = Math.round(body.weight / (ht / 100) ** 2 * 10) / 10;
+    const [y, m, d] = $("#b_date").value.split("-").map(Number); const t = new Date(y, m - 1, d, 7).getTime();
+    const log = ed || { id: uid(), kind: "body", status: "reading", name: "Scale reading", sets: [], exercises: [], hr: [], hrT0: 0 };
+    Object.assign(log, { startedAt: t, endedAt: t, body }); saveLog(log); toast("Reading saved"); location.hash = "fitness";
+  };
+  if ($("#bDel")) confirmBtn($("#bDel"), "Tap again to delete", () => { deleteLog(ed.id); toast("Deleted"); location.hash = "fitness"; });
+}
+function morningShortcutHelp(key, adult) {
+  const fn = adult ? "fit_post_morning" : "fit_today", url = `${SUPABASE_URL}/rest/v1/rpc/${fn}`;
+  const row = (label, val, id) => `<div class="stack tight"><div class="eyebrow">${label}</div><div class="row nowrap"><code id="${id}" style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;background:var(--sunk);padding:6px 8px;border-radius:8px">${esc(val)}</code><button type="button" data-copy="${id}">Copy</button></div></div>`;
+  const url5 = `<li>Add <b>Get Contents of URL</b>. Paste the address below. Tap the arrow: Method <b>POST</b>. Under Headers add three: <b>apikey</b>, <b>Authorization</b> and <b>Content-Type</b>, with the values below.</li>`;
+  const notif = `<li>Add <b>Get Dictionary Value</b>: get <b>Value</b> for key <b>message</b> in <b>Contents of URL</b>. Then add <b>Show Notification</b> and put the <b>Dictionary Value</b> variable in it.</li>`;
+  const steps = adult ? `
+    <li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>. Choose <b>Alarm</b>, then <b>Is Stopped</b> (your usual alarm, or Any). Choose <b>Run Immediately</b> and turn off Notify When Run. Tap <b>Next</b>, then <b>New Blank Automation</b>.</li>
+    <li>Add <b>Find Health Samples</b>. Type <b>Heart Rate Variability</b>, with a filter <b>Start Date is in the last 12 hours</b>.</li>
+    <li>Add <b>Calculate Statistics</b>: <b>Average</b> of Health Samples.</li>
+    <li>Add another <b>Find Health Samples</b>. Type <b>Resting Heart Rate</b>, sort by <b>Start Date</b>, <b>Latest First</b>, limit <b>1</b>.</li>
+    ${url5}
+    <li>Request Body <b>JSON</b>. Add three fields: <b>p_key</b> (Text) with your key; <b>p_hrv</b> (Number), then pick the <b>Statistics Result</b> variable; <b>p_rhr</b> (Number), then pick the second <b>Health Samples</b> variable.</li>
+    ${notif}
+    <li>Tap <b>Done</b>. To test it now, open the automation and tap the play button: a notification should say what's on today. Refresh this app and the readings appear on Home and Fitness.</li>` : `
+    <li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>. Choose <b>Time of Day</b>, pick a time (say 7:15) and the days you want. Choose <b>Run Immediately</b>. Tap <b>Next</b>, then <b>New Blank Automation</b>.</li>
+    ${url5}
+    <li>Request Body <b>JSON</b>. Add one field: <b>p_key</b> (Text) with your key.</li>
+    ${notif}
+    <li>Tap <b>Done</b>. To test it, open the automation and tap the play button: a notification should say what's on today.</li>`;
+  return `<details><summary class="small"><b>How to build the Shortcut</b> (about ${adult ? 10 : 5} minutes, once)</summary><ol class="small stack tight" style="padding-left:18px;margin-top:8px">${steps}</ol>
+    ${row("Address", url, "msUrl")}${row("apikey", SUPABASE_KEY, "msApi")}${row("Authorization", "Bearer " + SUPABASE_KEY, "msAuth")}${row("Content-Type", "application/json", "msCt")}${key ? row("p_key", key, "msKey2") : ""}
+    <p class="tiny muted">${adult ? "Your Apple Watch records HRV while you sleep, so an average from the last 12 hours gives a steady overnight figure. If it runs twice on the same morning, the second run just updates it. " : ""}The notification uses the plan from the last time Set &amp; Pulse was opened on any phone, so open the app every few days.</p></details>`;
+}
+function bindCopy() { $$("[data-copy]").forEach(b => b.onclick = async () => { const el = $("#" + b.dataset.copy); try { await navigator.clipboard.writeText(el.textContent); toast("Copied"); } catch { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast("Selected: tap Copy"); } }); }
+
 function seriesFor(k) {
   const out = benchLogs().map(l => ({ t: l.startedAt, v: benchValue(l.bench, k), id: l.id })).filter(x => x.v != null);
+  if (k === "weight") readings("body").forEach(l => { if (l.body.weight > 0) out.push({ t: l.startedAt, v: +l.body.weight, id: l.id }); });
+  if (k === "rhr") { const ms = readings("morning").filter(l => l.morning.rhr > 0); // 7-day average, so one odd morning doesn't move the score
+    ms.forEach(l => { const w = ms.filter(x => x.startedAt <= l.startedAt && x.startedAt > l.startedAt - 7 * DAY).map(x => +x.morning.rhr); out.push({ t: l.startedAt, v: Math.round(avg(w)), id: l.id }); }); }
   if (k === "hrr") S.logs.filter(l => l.kind === "row" && l.status === "done").forEach(l => { const r = rowRecovery(l); if (r && r.d1 != null) out.push({ t: l.startedAt, v: r.d1, id: l.id, row: true }); });
   return out.sort((a, b) => a.t - b.t);
 }
@@ -1010,7 +1284,7 @@ function renderFitness(app) {
   const age = ageNow(), sex = sexNow();
   h += `<section class="card stack"><h3>Your tests</h3><div class="tablewrap"><table><thead><tr><th>Test</th><th class="r">Latest</th><th class="r">Usual</th><th class="r">Score</th><th class="r">Change</th></tr></thead><tbody>`;
   MEASURES.forEach(m => {
-    if (m.k === "weight" && !(S.me.settings || {}).trackWeight) return;
+    if (m.k === "weight" && !(S.me.settings || {}).trackWeight && !readings("body").length) return;
     const s = seriesFor(m.k); const last = s.length ? s[s.length - 1].v : null; const n = age != null && sex ? norm(m.k, age, sex) : null;
     const sc = m.scored && last != null && age != null && sex ? measureScore(m.k, last, age, sex) : null;
     const ch = s.length >= 2 && s[0].v ? (m.up === false ? s[0].v / last - 1 : last / s[0].v - 1) : null;
@@ -1020,25 +1294,31 @@ function renderFitness(app) {
   if (imp) h += `<section class="card stack"><h3>What's improved</h3><div class="list">${imp.items.map(x => `<div class="row between nowrap"><span>${esc(x.name)}</span><b style="color:${x.change >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(x.change)}</b></div>`).join("")}</div><p class="tiny muted">Each item compares your first result with your latest, capped at ±50% so one test can't swamp the rest. Strength uses your best set on each exercise from your training sessions.</p></section>`;
   if (bl.length) h += `<section class="card stack"><h3>Benchmark history</h3><div class="list">${bl.slice().reverse().map(l => `<a class="row between nowrap" href="#bench-${esc(l.id)}" style="text-decoration:none;color:inherit;padding:6px 0;border-top:1px solid var(--line)"><span>${fmtDate(l.startedAt)}</span><span class="small muted">${MEASURES.filter(m => benchValue(l.bench, m.k) != null).map(m => m.name).join(", ")}</span></a>`).join("")}</div></section>`;
   if (bl.length) h += `<section class="card stack"><h3>Test trends</h3><select id="trendPick" aria-label="Test">${MEASURES.filter(m => seriesFor(m.k).length).map(m => `<option value="${m.k}">${esc(m.name)}</option>`).join("")}</select><div class="chart" id="trendChart"></div></section>`;
+  if (isAdult()) h += `<h2 style="margin-top:6px">Body and recovery</h2>` + morningSection() + bodySection();
   // training trends
   const last28 = sessions.filter(l => l.startedAt > Date.now() - 28 * DAY);
   const mins = last28.reduce((a, l) => a + ((l.endedAt || l.startedAt) - l.startedAt) / 60000, 0);
   h += `<h2 style="margin-top:6px">Training</h2><div class="stats"><div class="stat"><div class="eyebrow">Last 4 weeks</div><div class="v">${last28.length}<small> sessions</small></div></div><div class="stat"><div class="eyebrow">Time trained</div><div class="v">${fmtNum(mins / 60, 1)}<small> h</small></div></div><div class="stat"><div class="eyebrow">All time</div><div class="v">${sessions.length}<small> sessions</small></div></div></div>`;
+  h += weeksSection();
   const ex = exerciseSection(sessions.filter(l => l.kind === "strength" || !l.kind), "f"), hs = heartSection(sessions, "f", targetForLog), rs = rowSection(sessions, "f", targetForLog), cs = cardioSection(sessions, "f");
   h += ex.html + hs.html + rs.html + cs.html + `</div>`;
-  app.innerHTML = h; ex.bind(); hs.bind(); rs.bind(); cs.bind();
+  app.innerHTML = h; ex.bind(); hs.bind(); rs.bind(); cs.bind(); bindMorning(); bindBody();
   const tp = $("#trendPick");
   if (tp) { const draw = () => { const m = MEASURES.find(x => x.k === tp.value); drawLine($("#trendChart"), seriesFor(m.k).map(x => ({ label: fmtShort(x.t), v: x.v })), { fmt: v => fmtNum(v, m.dec || 0), unit: m.unit, color: m.up === false ? "var(--pulse)" : "var(--accent)" }); }; tp.onchange = draw; draw(); }
 }
 
 /* ---------------- RUNS + OTHER WORKOUTS ---------------- */
 const CARDIO = ["Run", "Walk", "Cycle", "Swim", "Other"];
-function renderCardioForm(app) {
-  const d0 = new Date();
-  app.innerHTML = topBar("Log a workout", "#home", "Runs and anything not in your programme") + `<form class="stack" id="cf">
+function renderCardioForm(app, arg) {
+  let p = null, s = null, week = 0, date = Date.now();
+  if (arg) { const [pid, key, wk] = arg.split("~"); p = S.progs.find(x => x.id === pid); s = p && (p.sessions || []).find(x => x.key === key); week = +wk || 0;
+    const it = p && schedule(p, week).find(i => i.sess.key === key); if (it && it.date <= Date.now()) date = it.date + (Date.now() - dayStart(Date.now())); }
+  const wd = s ? weekDef(s, week) : null;
+  const d0 = new Date(date);
+  app.innerHTML = topBar(s ? s.name : "Log a workout", s ? sessRoute(p, s, week) : "#home", s ? `${p.name} · Week ${week}` : "Runs and anything not in your programme") + `<form class="stack" id="cf">
     <label class="f">Type<select id="cType">${CARDIO.map(c => `<option>${c}</option>`).join("")}</select></label>
-    <label class="f">Name (optional)<input id="cName" placeholder="e.g. Runna: easy run"></label>
-    <div class="row nowrap"><label class="f grow">Date<input type="date" id="cDate" value="${dayKey(Date.now())}"></label><label class="f grow">Start time<input type="time" id="cTime" value="${String(d0.getHours()).padStart(2, "0")}:${String(d0.getMinutes()).padStart(2, "0")}"></label></div>
+    <label class="f">Name (optional)<input id="cName" placeholder="e.g. Runna: easy run" value="${esc(wd && wd.title ? wd.title : "")}"></label>
+    <div class="row nowrap"><label class="f grow">Date<input type="date" id="cDate" value="${dayKey(date)}"></label><label class="f grow">Start time<input type="time" id="cTime" value="${String(d0.getHours()).padStart(2, "0")}:${String(d0.getMinutes()).padStart(2, "0")}"></label></div>
     <div class="row nowrap"><label class="f grow">Minutes<input id="cMin" inputmode="numeric"></label><label class="f grow">Seconds<input id="cSec" inputmode="numeric" value="0"></label><label class="f grow">Distance (km)<input id="cKm" inputmode="decimal"></label></div>
     <div class="row nowrap"><label class="f grow">Avg HR (optional)<input id="cHr" inputmode="numeric"></label></div>
     <label class="f">Notes<textarea id="cNotes" style="font-family:var(--body);font-size:14px;min-height:60px"></textarea></label>
@@ -1048,7 +1328,7 @@ function renderCardioForm(app) {
     e.preventDefault(); const secs = (parseInt($("#cMin").value) || 0) * 60 + (parseInt($("#cSec").value) || 0); if (!secs) return toast("Enter how long it took.");
     const [y, m, d] = $("#cDate").value.split("-").map(Number), [hh, mm] = ($("#cTime").value || "12:00").split(":").map(Number); const start = new Date(y, m - 1, d, hh, mm).getTime();
     const type = $("#cType").value;
-    const log = { id: uid(), kind: "cardio", status: "done", programmeId: "", planName: "", sessionKey: "", week: 0, name: $("#cName").value.trim() || type, startedAt: start, endedAt: start + secs * 1000, sets: [], exercises: [], hr: [], hrT0: 0, notes: $("#cNotes").value,
+    const log = { id: uid(), kind: "cardio", status: "done", programmeId: p ? p.id : "", planName: p ? p.name : "", sessionKey: s ? s.key : "", week, name: $("#cName").value.trim() || (s ? s.name : type), startedAt: start, endedAt: start + secs * 1000, sets: [], exercises: [], hr: [], hrT0: 0, notes: $("#cNotes").value,
       cardio: { type, seconds: secs, km: parseFloat($("#cKm").value) || 0, avgHr: parseFloat($("#cHr").value) || 0 } };
     saveLog(log); toast("Workout saved"); location.hash = "log-" + log.id;
   };
@@ -1068,20 +1348,42 @@ function renderMe(app) {
   let h = topBar("Me", null, "Settings") + `<div class="stack">`;
   h += `<section class="card stack"><h3>About you</h3><p class="small muted">Used only to compare your fitness score with people of your age and sex.</p>
     <div class="row nowrap"><label class="f grow">Birth year<input id="sBy" inputmode="numeric" value="${st.birthYear || ""}" placeholder="e.g. 1985"></label><label class="f grow">Sex<select id="sSex"><option value="">Choose</option><option value="m" ${st.sex === "m" ? "selected" : ""}>Male</option><option value="f" ${st.sex === "f" ? "selected" : ""}>Female</option></select></label></div>
+    <label class="f">Height (cm)<input id="sHt" inputmode="numeric" value="${st.heightCm || ""}" placeholder="for BMI, optional"></label>
     <label class="row nowrap small"><input type="checkbox" id="sW" ${st.trackWeight ? "checked" : ""} style="width:auto;min-height:0"> Track my body weight in benchmarks</label></section>`;
+  h += `<section class="card stack"><h3>Your colour</h3><p class="small muted">Your colour for your name and buttons.</p><div class="row" role="radiogroup" aria-label="Your colour">${COLOURS.map(c => `<button type="button" class="swatch c-${c}${S.me.colour === c ? " on" : ""}" data-col="${c}" role="radio" aria-checked="${S.me.colour === c}" aria-label="${c}" title="${c}"></button>`).join("")}</div></section>`;
   h += `<section class="card stack"><h3>Heart rate</h3><p class="small muted">Your max heart rate sets the zones and effort points.</p>
     <div class="row nowrap"><label class="f grow">Max HR (bpm)<input id="sMax" inputmode="numeric" value="${st.maxHr || ""}" placeholder="${DEFAULT_MAX}"></label><label class="f grow">Resting HR (bpm)<input id="sRest" inputmode="numeric" value="${st.restHr || ""}" placeholder="optional"></label></div>
     <label class="f">Heart rate shortcut name (exactly as in the Shortcuts app)<input id="sShort" value="${esc(shortcutName())}" autocapitalize="off" autocorrect="off"></label>
     <button id="sSave">Save</button>${shortcutHelp()}</section>`;
+  h += `<section class="card stack"><h3>${isAdult() ? "Morning readings and reminder (iPhone)" : "Morning reminder (iPhone)"}</h3><p class="small muted">${isAdult() ? "An iPhone Shortcut that runs when you stop your morning alarm. It sends last night's HRV and your resting heart rate here, then shows a notification with today's session and whether to go easy." : "An iPhone Shortcut that shows a notification each morning saying what's on today."} It needs a key, which only lets the Shortcut ${isAdult() ? "add morning readings and get" : "get"} that message: nothing else.</p>
+    ${st.morningKey ? `<div class="stack tight"><div class="eyebrow">Your key</div><div class="row nowrap"><code id="msKey" style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;padding:6px 8px;border-radius:8px;background:var(--surface-2,rgba(0,0,0,.05))">${esc(st.morningKey)}</code><button type="button" data-copy="msKey">Copy</button></div></div>` : ""}
+    <div class="row"><button id="msMake" ${st.morningKey ? "" : `class="primary"`}>${st.morningKey ? "Make a new key" : "Create shortcut key"}</button></div>${st.morningKey ? `<p class="tiny muted">Making a new key stops the old one working, so you'd need to paste the new key into the Shortcut.</p>` : ""}
+    ${morningShortcutHelp(st.morningKey, isAdult())}</section>`;
+  h += `<section class="card stack"><h3>Intervals.icu (runs)</h3><p class="small muted">To bring runs in from your Garmin through Intervals.icu: in Intervals.icu go to Settings, Developer Settings, and create an API key. Paste it here. It's saved with your account behind your PIN.</p>
+    <label class="f">API key<input id="sIcu" value="${esc(st.icuKey || "")}" autocapitalize="off" autocorrect="off" spellcheck="false"></label><div class="row"><button id="sIcuSave">Save key</button>${st.icuKey ? `<button id="sIcuSync">Get my runs now</button>` : ""}</div></section>`;
   h += `<section class="card stack"><h3>Change PIN</h3><div class="row nowrap"><label class="f grow">Current PIN<input id="pOld" inputmode="numeric" maxlength="4" type="password" autocomplete="off"></label><label class="f grow">New PIN<input id="pNew" inputmode="numeric" maxlength="4" type="password" autocomplete="off"></label></div><button id="pGo">Change PIN</button></section>`;
+  if (S.me.isAdmin) { const lb = st.lastBackup; const ago = lb ? Math.floor((Date.now() - lb) / DAY) : null;
+    h += `<section class="card stack"><h3>Family backup</h3><p class="small muted">Saves everyone's programmes, sessions and settings (never PINs) to one file. Keep it in iCloud Drive. Do it once a month.</p>
+      <p class="small ${ago == null || ago > 30 ? "" : "muted"}">${lb ? `Last backup: ${ago === 0 ? "today" : plural(ago, "day") + " ago"} (${fmtDate(lb)})` : "<b>No backup yet.</b>"}</p>
+      <div class="row"><button class="primary" id="bkGo">Back up family data</button><label class="btn">Restore from a backup<input type="file" id="bkFile" accept=".json,application/json" hidden></label></div><p class="small" id="bkMsg"></p></section>`; }
   if (S.me.isAdmin) h += `<section class="card stack"><h3>Family</h3><p class="small muted">If someone forgets their PIN, reset it here. They choose a new one next time they tap their name.</p><div class="list" id="fam"></div></section>`;
   h += `<div class="row"><a class="btn" href="#who">Switch person</a><button class="ghost danger" id="lock">Lock: sign out on this phone</button></div>`;
   h += `<p class="tiny muted">Set &amp; Pulse · data saved to the family's Supabase database.</p></div>`;
   app.innerHTML = h;
-  $("#sSave").onclick = () => { saveSettings({ ...st, maxHr: parseInt($("#sMax").value) || 0, restHr: parseInt($("#sRest").value) || 0, shortcutName: $("#sShort").value.trim() || "Workout HR", birthYear: (by => by > 1920 && by <= new Date().getFullYear() ? by : 0)(parseInt($("#sBy").value)), sex: $("#sSex").value, trackWeight: $("#sW").checked }); toast("Saved"); };
-  ["sBy", "sSex", "sW"].forEach(id => $("#" + id).onchange = () => $("#sSave").click());
+  $("#sSave").onclick = () => { saveSettings({ ...st, maxHr: parseInt($("#sMax").value) || 0, restHr: parseInt($("#sRest").value) || 0, shortcutName: $("#sShort").value.trim() || "Workout HR", birthYear: (by => by > 1920 && by <= new Date().getFullYear() ? by : 0)(parseInt($("#sBy").value)), sex: $("#sSex").value, trackWeight: $("#sW").checked, heightCm: (v => v >= 100 && v <= 230 ? v : 0)(parseInt($("#sHt").value)) }); toast("Saved"); };
+  ["sBy", "sSex", "sW", "sHt"].forEach(id => $("#" + id).onchange = () => $("#sSave").click());
+  $("#sIcuSave").onclick = () => { saveSettings({ ...(S.me.settings || {}), icuKey: $("#sIcu").value.trim() }); toast("Saved"); render(); };
+  bindCopy();
+  $$("[data-col]").forEach(b => b.onclick = async () => { const c = b.dataset.col; if (c === S.me.colour) return;
+    try { await api("fit_set_colour", { p_token: S.token, p_colour: c }); S.me.colour = c; const pp = S.people.find(x => x.id === S.me.id); if (pp) pp.colour = c; ls.set("people", S.people); cacheData(); toast("Colour changed"); render(); }
+    catch (e) { toast(e.offline ? "No connection: try again when online." : e.message); } });
+  const mk = async () => { try { const key = await api("fit_create_key", { p_token: S.token }); saveSettings({ ...(S.me.settings || {}), morningKey: key }); toast("Key created"); render(); } catch (e) { toast(e.offline ? "No connection: try again when online." : e.message); } };
+  if ($("#msMake")) { if ((S.me.settings || {}).morningKey) confirmBtn($("#msMake"), "Tap again: old key stops working", mk); else $("#msMake").onclick = mk; }
+  if ($("#sIcuSync")) $("#sIcuSync").onclick = () => icuSync($("#sIcuSync"));
   $("#pGo").onclick = async () => { const o = $("#pOld").value, n = $("#pNew").value; if (!/^\d{4}$/.test(n)) return toast("The new PIN must be 4 digits.");
     try { const ok = await api("fit_change_pin", { p_token: S.token, p_old: o, p_new: n }); toast(ok ? "PIN changed" : "Current PIN is wrong."); if (ok) { $("#pOld").value = ""; $("#pNew").value = ""; } } catch (e) { toast(e.offline ? "No connection." : e.message); } };
+  if ($("#bkGo")) $("#bkGo").onclick = () => familyBackup($("#bkGo"));
+  if ($("#bkFile")) $("#bkFile").onchange = e => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => familyRestore(String(rd.result)); rd.readAsText(f); };
   $("#lock").onclick = async () => { try { await api("fit_logout", { p_token: S.token }); } catch { } signOutLocal(); };
   if (S.me.isAdmin) (async () => { try { const ppl = await api("fit_people"); $("#fam").innerHTML = ppl.filter(x => x.id !== S.me.id).map(x => `<div class="row between nowrap"><span class="row nowrap"><span class="av s c-${esc(x.colour)}">${esc(x.name[0])}</span>${esc(x.name)} <span class="tiny muted">${x.hasPin ? "PIN set" : "no PIN yet"}</span></span>${x.hasPin ? `<button data-reset="${esc(x.id)}">Reset PIN</button>` : ""}</div>`).join("");
     $$("[data-reset]").forEach(b => confirmBtn(b, "Tap to confirm", async () => { try { await api("fit_reset_pin", { p_token: S.token, p_user: b.dataset.reset }); toast("PIN reset"); render(); } catch (e) { toast(e.message); } })); } catch (e) { $("#fam").innerHTML = `<p class="small muted">Can't load the family list offline.</p>`; } })();
