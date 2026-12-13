@@ -720,7 +720,7 @@ function renderLog(app, id) {
       ${st ? `<div class="stat"><div class="eyebrow">Avg HR</div><div class="v" style="color:var(--pulse)">${fmtNum(st.avg)}<small> bpm</small></div></div><div class="stat"><div class="eyebrow">Peak HR</div><div class="v">${fmtNum(st.peak)}<small> bpm</small></div></div><div class="stat"><div class="eyebrow">Effort</div><div class="v">${fmtNum(st.trimp)}<small> pts</small></div></div>` : ""}</div>`;
   }
   if (st) {
-    h += `<section class="card stack"><div class="row between"><h3>Heart rate</h3><span class="pill hr">${hrSeries(log).length} readings</span></div><div class="chart" id="hrChart"></div>
+    h += `<section class="card stack"><div class="row between"><h3>Heart rate</h3><span class="pill hr">${hrSeries(log).length} readings</span></div>${hrCoverage(log) || ""}<div class="chart" id="hrChart"></div>
       <p class="small muted">${row ? (target ? `The band shows your target, ${target[0]}–${target[1]} bpm.` : "") : (log.sets || []).length ? "Shaded bands mark each set you logged." : ""} Tap the chart for details.</p></section>`;
     if (row && row.spm && row.spm.length > 4) h += `<section class="card stack"><h3>Stroke rate</h3><div class="chart" id="spmChart"></div></section>`;
     h += `<section class="card stack"><div class="row between"><h3>Time in zones</h3><span class="small muted">max HR ${maxHr()}${S.me.settings && S.me.settings.maxHr ? "" : " (default)"}</span></div><div class="zones">
@@ -750,6 +750,12 @@ function renderLog(app, id) {
   bindHrImport(log, end);
   if ($("#cdCard")) bindCooldown(log);
   confirmBtn($("#delLog"), "Tap again to delete for good", () => { deleteLog(log.id); location.hash = "history"; });
+}
+function hrCoverage(log) { // how much of the session the heart rate covers
+  const hr = hrSeries(log); if (hr.length < 2 || !log.startedAt) return null;
+  const end = log.endedAt || hr[hr.length - 1][0], lateStart = hr[0][0] - log.startedAt, earlyEnd = end - hr[hr.length - 1][0];
+  if (lateStart < 4 * 60000 && earlyEnd < 4 * 60000) return null;
+  return `<p class="small" style="color:var(--warn)">Heart rate only covers ${fmtTime(hr[0][0])}–${fmtTime(hr[hr.length - 1][0])}, but the session ran ${fmtTime(log.startedAt)}–${fmtTime(end)}.${lateStart >= 4 * 60000 ? ` The first ${Math.round(lateStart / 60000)} min are missing: your Shortcut's limit is probably cutting them off. In the Shortcut, set the <b>Find Health Samples</b> limit to <b>2000</b>, then use <b>Replace heart rate</b> below.` : ""}</p>`;
 }
 function hrImportCard(log, end, has) {
   return `<section class="card stack"><div class="row between"><h3>${has ? "Replace heart rate" : "Add heart rate"}</h3>${has ? "" : `<span class="pill warn">Missing</span>`}</div>
@@ -788,7 +794,7 @@ function shortcutHelp() {
   return `<details><summary>Set up the heart rate shortcut</summary><div class="stack small" style="margin-top:8px">
   <ol class="steps">
     <li>In <b>Shortcuts</b>, tap <b>+</b> and name it <code>Workout HR</code>.</li>
-    <li><b>Find Health Samples</b>: Type is Heart Rate, Start Date is in the last 1 day. Sort by Start Date, Order <b>Latest First</b>, Limit <b>on, 750</b> (enough for an hour).</li>
+    <li><b>Find Health Samples</b>: Type is Heart Rate, Start Date is in the last 1 day. Sort by Start Date, Order <b>Latest First</b>, Limit <b>on, 2000</b>. During a workout the watch can take a reading every second or two, so a lower limit cuts off the start of long sessions.</li>
     <li><b>Text</b>: insert <i>Health Samples</i>, tap it, choose <b>Start Date</b>, format <b>ISO 8601</b> with time. New line, type <code>---</code>, new line, insert <i>Health Samples</i> again and choose <b>Value</b>.</li>
     <li><b>Copy to Clipboard</b>. No Repeat needed, so it runs in seconds.</li>
     <li><b>Show Alert</b>: "Heart rate ready. Go back to Set &amp; Pulse and tap Paste heart rate." Turn off Show Cancel Button.</li>
@@ -812,19 +818,20 @@ function hover(el, svg, pts, fmt) {
 function timeAxis(X, t0, t1, H) { const mins = (t1 - t0) / 60000, st = mins > 90 ? 20 : mins > 40 ? 10 : 5; let s = ""; for (let k = 0; k <= mins; k += st) s += `<text x="${X(t0 + k * 60000).toFixed(1)}" y="${H - 6}" text-anchor="middle">${k}m</text>`; return s; }
 function drawHrChart(el, log, band) {
   const hr = hrSeries(log); if (hr.length < 2) return;
-  const { W, H, m } = frame(el, 220), t0 = hr[0][0], t1 = hr[hr.length - 1][0];
+  const { W, H, m } = frame(el, 220), sEnd = log.endedAt || Date.now();
+  const t0 = Math.min(hr[0][0], log.startedAt || hr[0][0]), t1 = Math.max(hr[hr.length - 1][0], log.startedAt ? sEnd : 0);
   let lo = Math.min(...hr.map(h => h[1])), hi = Math.max(...hr.map(h => h[1])); if (band) { lo = Math.min(lo, band[0]); hi = Math.max(hi, band[1]); }
   const yt = ticks(Math.floor((lo - 5) / 10) * 10, Math.ceil((hi + 5) / 10) * 10), y0 = yt[0], y1 = yt[yt.length - 1];
   const X = t => m.l + (t - t0) / (t1 - t0 || 1) * (W - m.l - m.r), Y = b => m.t + (1 - (b - y0) / (y1 - y0 || 1)) * (H - m.t - m.b);
   const pts = hr.map(([t, b]) => ({ px: X(t), py: Y(b), t, b }));
-  const line = pts.map((p, i) => (i ? "L" : "M") + p.px.toFixed(1) + "," + p.py.toFixed(1)).join("");
+  const line = pts.map((p, i) => (i && p.t - pts[i - 1].t < 120000 ? "L" : "M") + p.px.toFixed(1) + "," + p.py.toFixed(1)).join(""); // a gap of 2 min+ is left as a gap
   const sets = [...(log.sets || [])].sort((a, b) => a.t - b.t).filter(s => s.t >= t0 - 60000 && s.t <= t1 + 60000);
   const bands = sets.map(s => { const a = X(Math.max(t0, s.t - 45000)), b = X(Math.min(t1, s.t)); return `<rect x="${a.toFixed(1)}" y="${m.t}" width="${Math.max(2, b - a).toFixed(1)}" height="${H - m.t - m.b}" fill="var(--accent)" opacity=".14" rx="2"></rect>`; }).join("");
   const tb = band ? `<rect x="${m.l}" y="${Y(band[1]).toFixed(1)}" width="${W - m.l - m.r}" height="${(Y(band[0]) - Y(band[1])).toFixed(1)}" fill="var(--good)" opacity=".13"/>` : "";
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Heart rate from ${Math.round(lo)} to ${Math.round(hi)} bpm"><g class="grid">${yt.map(v => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}"/>`).join("")}</g>${yt.map(v => `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join("")}
-    ${tb}${bands}<path d="${line}L${pts[pts.length - 1].px.toFixed(1)},${Y(y0)}L${pts[0].px.toFixed(1)},${Y(y0)}Z" fill="var(--pulse)" opacity=".1"/><path d="${line}" fill="none" stroke="var(--pulse)" stroke-width="2" stroke-linejoin="round"/>${timeAxis(X, t0, t1, H)}
+    ${tb}${bands}<path d="${line}" fill="none" stroke="var(--pulse)" stroke-width="2" stroke-linejoin="round"/>${timeAxis(X, t0, t1, H)}
     <line class="cross" y1="${m.t}" y2="${H - m.b}" stroke="var(--ink-3)" stroke-dasharray="3 3" style="opacity:0"/><circle class="hdot" r="4.5" fill="var(--pulse)" stroke="var(--surface)" stroke-width="2" style="opacity:0"/><rect x="0" y="0" width="${W}" height="${H}" fill="transparent"/></svg>`;
-  hover(el, el.querySelector("svg"), pts, p => { const s = sets.find(s => p.t >= s.t - 45000 && p.t <= s.t + 5000); return `${Math.round(p.b)} bpm · ${fmtDur((p.t - t0) / 1000)}${s ? " · " + s.exName : ""}`; });
+  hover(el, el.querySelector("svg"), pts, p => { const s = sets.find(s => p.t >= s.t - 45000 && p.t <= s.t + 5000); return `${Math.round(p.b)} bpm · ${fmtTime(p.t)} (${fmtDur(Math.max(0, p.t - (log.startedAt || t0)) / 1000)} in)${s ? " · " + s.exName : ""}`; });
 }
 function drawSeries(el, data, { unit }) { // time series, single line
   if (data.length < 2) return; const { W, H, m } = frame(el, 150), t0 = data[0].x, t1 = data[data.length - 1].x;
