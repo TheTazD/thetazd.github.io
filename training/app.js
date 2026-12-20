@@ -399,6 +399,9 @@ function suggestFor(ex, prev) {
   if (!prev || !prev.sets.length) return null;
   const top = +ex.reps || 0, n = Math.max(1, +ex.sets || prev.sets.length), ps = prev.sets;
   const allTop = top > 0 && ps.length >= n && ps.every(x => x.reps >= top);
+  if (ex.measure === "band" && !isAssisted(ex.name)) { const last = ps[ps.length - 1], i = BANDS.findIndex(b => b[0] === (last.band || "medium"));
+    if (allTop && i < BANDS.length - 1) return { band: BANDS[i + 1][0], text: `You hit ${top} on every set last time: try the ${BANDS[i + 1][1].split(" (")[0].toLowerCase()} band.` };
+    return allTop ? { text: "Every set at the top of the range with the heaviest band: slow the movement down or add a pause." } : { band: last.band, text: `Same band as last time; aim for ${top} on every set.` }; }
   if (ex.measure === "band") { const last = ps[ps.length - 1], i = BANDS.findIndex(b => b[0] === (last.band || "medium"));
     if (allTop && i > 0) return { band: BANDS[i - 1][0], text: `You hit ${top} on every set last time: try the ${BANDS[i - 1][1].split(" (")[0].toLowerCase()} ${BANDS[i - 1][0] === "none" ? "(no band)" : "band"}.` };
     return allTop ? { text: "Every set at the top of the range with no band: add a slow 3-second lowering." } : { band: last.band, text: `Same band as last time; aim for ${top} on every set.` }; }
@@ -481,7 +484,7 @@ function renderLive(app) {
       <div class="ex-head"><div class="grow"><h3>${esc(ex.name)}</h3><div class="target">${esc(targetText(ex))}</div>${ex.note ? `<div class="small muted">${esc(ex.note)}</div>` : ""}${prev ? `<div class="small">Last time: ${prev.sets.map(setText).map(esc).join(", ")}</div>` : ""}${sug && !mine.length ? `<div class="small" style="color:var(--accent)">➜ ${esc(sug.text)}</div>` : ""}</div>${done ? `<span class="pill good">Done</span>` : `<span class="pill num">${mine.length}/${ex.sets || "–"}</span>`}</div>
       ${mine.length ? `<div>${mine.map((s, i) => `<div class="setline"><span class="n">${i + 1}</span><span class="num">${esc(setText(s))}</span><span class="when">${fmtTime(s.t)}</span><button class="ghost danger" data-del="${esc(s.id)}" aria-label="Delete set ${i + 1}">Delete</button></div>`).join("")}</div>` : ""}
       <div class="entry">
-        ${ex.measure === "band" ? `<label class="f">Band<select id="b-${esc(ex.id)}" style="min-height:48px">${BANDS.map(x => `<option value="${x[0]}" ${x[0] === (d.b || "medium") ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select></label>` : `<label class="f">Weight (kg)${tm ? ", optional" : ""}<div class="step"><button data-adj="${esc(ex.id)}|w|-2.5" aria-label="Less weight">−</button><input id="w-${esc(ex.id)}" inputmode="decimal" value="${d.w || 0}" aria-label="Weight in kg"><button data-adj="${esc(ex.id)}|w|2.5" aria-label="More weight">+</button></div></label>`}
+        ${ex.measure === "band" ? `<label class="f">Band<select id="b-${esc(ex.id)}" style="min-height:48px">${BANDS.map(x => `<option value="${x[0]}" ${x[0] === (d.b || "medium") ? "selected" : ""}>${esc(bandLabel(x, isAssisted(ex.name)))}</option>`).join("")}</select></label>` : `<label class="f">Weight (kg)${tm ? ", optional" : ""}<div class="step"><button data-adj="${esc(ex.id)}|w|-2.5" aria-label="Less weight">−</button><input id="w-${esc(ex.id)}" inputmode="decimal" value="${d.w || 0}" aria-label="Weight in kg"><button data-adj="${esc(ex.id)}|w|2.5" aria-label="More weight">+</button></div></label>`}
         <label class="f">${tm ? "Seconds" : "Reps"}<div class="step"><button data-adj="${esc(ex.id)}|r|${tm ? -5 : -1}" aria-label="Fewer">−</button><input id="r-${esc(ex.id)}" inputmode="numeric" value="${d.r || 0}" aria-label="${tm ? "Seconds" : "Reps"}"><button data-adj="${esc(ex.id)}|r|${tm ? 5 : 1}" aria-label="More">+</button></div></label>
         <button class="primary go" data-log="${esc(ex.id)}">Log set ${mine.length + 1}</button>
       </div></div>`;
@@ -896,12 +899,12 @@ function exerciseSection(scopeLogs, key) {
     const draw = () => {
       const n = exPick[key];
       const rows = scopeLogs.slice().reverse().map(l => { const ss = (l.sets || []).filter(s => s.exName === n); if (!ss.length) return null; const tm = ss[0].measure === "secs"; const top = ss.reduce((a, s) => (s.weight > a.weight || (s.weight === a.weight && s.reps > a.reps)) ? s : a, ss[0]);
-        if (ss[0].measure === "band") { const bestS = ss.reduce((a, s) => eqReps(s.reps, s.band) > eqReps(a.reps, a.band) ? s : a, ss[0]); return { l, tm: false, band: true, top: bestS, best: eqReps(bestS.reps, bestS.band), maxR: Math.max(...ss.map(s => s.reps)), vol: 0, reps: ss.reduce((a, s) => a + s.reps, 0) }; }
+        if (ss[0].measure === "band") { const bestS = ss.reduce((a, s) => bandEq(s) > bandEq(a) ? s : a, ss[0]); return { l, tm: false, band: true, assisted: isAssisted(n), top: bestS, best: bandEq(bestS), maxR: Math.max(...ss.map(s => s.reps)), vol: 0, reps: ss.reduce((a, s) => a + s.reps, 0) }; }
         return { l, tm, top, best: tm ? Math.max(...ss.map(s => s.reps)) : Math.max(...ss.map(s => e1rm(s.weight, s.reps))), maxR: Math.max(...ss.map(s => s.reps)), vol: ss.reduce((a, s) => a + (tm ? 0 : s.weight * s.reps), 0), reps: ss.reduce((a, s) => a + s.reps, 0) }; }).filter(Boolean);
       const lab = r => fmtShort(r.l.startedAt) + (r.l.week ? ` W${r.l.week}` : "");
       const r0 = rows[rows.length - 1], rF = rows[0];
       $(`#exSum-${key}`).innerHTML = `<div class="stats"><div class="stat"><div class="eyebrow">Last top set</div><div class="v" style="font-size:20px">${esc(setText(r0.top))}</div></div><div class="stat"><div class="eyebrow">Sessions</div><div class="v">${rows.length}</div></div>${rows.length > 1 && rF.best > 0 ? `<div class="stat"><div class="eyebrow">Change</div><div class="v" style="font-size:20px;color:${r0.best >= rF.best ? "var(--good)" : "var(--pulse)"}">${r0.best >= rF.best ? "+" : ""}${fmtNum((r0.best / rF.best - 1) * 100)}%</div></div>` : ""}</div>`;
-      if (rows[0].band) { $(`#exL1-${key}`).textContent = "Best set, in equivalent unassisted reps"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.best, note: setText(r.top) })), { fmt: v => fmtNum(v, 1), unit: "reps" }); $(`#exL2-${key}`).textContent = "Total reps per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "reps" }); }
+      if (rows[0].band) { $(`#exL1-${key}`).textContent = rows[0].assisted ? "Best set, in equivalent unassisted reps" : "Best set, in reps adjusted for band strength (light band = 1×)"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.best, note: setText(r.top) })), { fmt: v => fmtNum(v, 1), unit: "reps" }); $(`#exL2-${key}`).textContent = "Total reps per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "reps" }); }
       else if (rows[0].tm) { $(`#exL1-${key}`).textContent = "Longest hold (seconds)"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.best })), { fmt: v => fmtNum(v), unit: "s" }); $(`#exL2-${key}`).textContent = "Total seconds per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "s" }); }
       else if (rows.some(r => r.best > 0)) { $(`#exL1-${key}`).textContent = "Estimated 1-rep max (kg)"; drawLine($(`#exC1-${key}`), rows.filter(r => r.best > 0).map(r => ({ label: lab(r), v: r.best, note: setText(r.top) })), { fmt: v => fmtNum(v, 1), unit: "kg" }); $(`#exL2-${key}`).textContent = "Volume per session (kg × reps)"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.vol })), { fmt: v => fmtNum(v), unit: "kg" }); }
       else { $(`#exL1-${key}`).textContent = "Most reps in a set"; drawLine($(`#exC1-${key}`), rows.map(r => ({ label: lab(r), v: r.maxR })), { fmt: v => fmtNum(v), unit: "reps" }); $(`#exL2-${key}`).textContent = "Total reps per session"; drawBars($(`#exC2-${key}`), rows.map(r => ({ label: lab(r), v: r.reps })), { fmt: v => fmtNum(v), unit: "reps" }); }
@@ -966,6 +969,12 @@ function renderProgProgress(app, id) {
 const BANDS = [["none", "No band", 1], ["light", "Light (least help)", .8], ["medium", "Medium", .6], ["heavy", "Heavy", .45], ["xheavy", "Extra heavy (most help)", .3]];
 const bandOf = k => BANDS.find(b => b[0] === k) || BANDS[0];
 const eqReps = (reps, band) => (reps || 0) * bandOf(band)[2];
+/* Bands work two ways. On pull-ups, chin-ups and dips the band HELPS, so a heavier band means less effort.
+   On everything else (pull-aparts, band rows, banded bridges…) the band RESISTS, so a heavier band means more effort. */
+const isAssisted = name => /assist|pull[- ]?ups?|chin[- ]?ups?|\bdips?\b/i.test(name || "");
+const RESIST = { none: .5, light: 1, medium: 1.6, heavy: 2.2, xheavy: 3 }; // rough tension of typical bands, light = 1
+const bandEq = x => isAssisted(x.exName) ? eqReps(x.reps, x.band) : (x.reps || 0) * (RESIST[x.band] || 1);
+const bandLabel = (b, assisted) => assisted ? b[1] : b[0] === "none" ? "No band" : b[1].split(" (")[0] + (b[0] === "light" ? " (least resistance)" : b[0] === "xheavy" ? " (most resistance)" : "");
 function ageNow() { const by = S.me && S.me.settings && S.me.settings.birthYear; return by ? new Date().getFullYear() - by : null; }
 function sexNow() { return S.me && S.me.settings && S.me.settings.sex; }
 /* Rough typical ranges by age and sex. [usual, good]: "usual" scores 50, "good" scores 80.
@@ -1078,7 +1087,7 @@ function badges() {
   const pbs = personalBests(0, Infinity); [1, 10, 25, 50].forEach(n => add("p" + n, "🏅", n === 1 ? "First personal best" : `${n} personal bests`, n === 1 ? "Beat your best on any exercise, row, run or test." : `Set ${n} personal bests.`, pbs[n - 1] && pbs[n - 1].t));
   const bl = benchLogs(); add("b1", "📋", "First fitness test", "Record your benchmark tests.", bl[0] && bl[0].startedAt);
   const bpb = pbs.find(p => p.label && MEASURES.some(m => m.name.replace("*", "") === p.label)); add("b2", "📈", "Test beaten", "Beat one of your benchmark test results.", bpb && bpb.t);
-  const pu = done.find(l => (l.sets || []).some(x => x.measure === "band" && x.band === "none" && x.reps >= 1)) || bl.find(l => l.bench && l.bench.band === "none" && +l.bench.pullups >= 1);
+  const pu = done.find(l => (l.sets || []).some(x => x.measure === "band" && isAssisted(x.exName) && x.band === "none" && x.reps >= 1)) || bl.find(l => l.bench && l.bench.band === "none" && +l.bench.pullups >= 1);
   add("pu", "🧗", "Pull-up unlocked", "Do a pull-up with no band.", pu && pu.startedAt);
   const cds = done.filter(l => l.cooldown && (l.cooldown.done || []).length >= STRETCHES.length); add("cd", "🧘", "Stretched ×10", "Finish all the cool-down stretches 10 times.", cds[9] && cds[9].startedAt);
   const fin = S.progs.find(p => progWeek(p) > (p.weeks || 4) && progCounts(p).total && progCounts(p).allDone >= progCounts(p).total); add("pg", "🏆", "Programme complete", "Do every session in a programme.", fin && progEnd(fin));
@@ -1119,7 +1128,7 @@ function renderReview(app, id) {
   line(`\nSESSIONS: ${dn} of ${pl} planned done (${pl ? Math.round(dn / pl * 100) : 0}%), ${fmtMins(mins)} in total.`); Object.entries(per).forEach(([n, o]) => line(`- ${n}: ${o.dn}/${o.pl}`));
   const extra = done.filter(l => l.programmeId !== p.id && l.kind !== "bench"); if (extra.length) line(`- Other sessions: ${extra.map(l => `${l.name} (${fmtShort(l.startedAt)})`).join(", ")}`);
   // strength
-  const sv = x => x.measure === "secs" ? x.reps : x.measure === "band" ? eqReps(x.reps, x.band) : (e1rm(x.weight, x.reps) || x.reps);
+  const sv = x => x.measure === "secs" ? x.reps : x.measure === "band" ? bandEq(x) : (e1rm(x.weight, x.reps) || x.reps);
   const byEx = {}; done.filter(l => l.kind === "strength" || !l.kind).forEach(l => (l.sets || []).forEach(x => { const o = byEx[x.exName] = byEx[x.exName] || {}; const b = o[l.id] = o[l.id] || { t: l.startedAt, best: x }; if (sv(x) > sv(b.best)) b.best = x; }));
   const exRows = Object.entries(byEx).map(([n, o]) => { const a = Object.values(o).sort((x, y) => x.t - y.t), f = a[0].best, la = a[a.length - 1].best, c = sv(f) > 0 && a.length > 1 ? sv(la) / sv(f) - 1 : null; return { n, f, la, c, k: a.length }; });
   if (exRows.length) { h += `<section class="card stack"><h3>Strength: first → latest best set</h3><div class="tablewrap"><table><thead><tr><th>Exercise</th><th class="r">First</th><th class="r">Latest</th><th class="r">Change</th></tr></thead><tbody>${exRows.map(r => `<tr><td>${esc(r.n)}</td><td class="r">${esc(setText(r.f))}</td><td class="r">${esc(setText(r.la))}</td><td class="r">${r.c == null ? "–" : `<span style="color:${r.c >= 0 ? "var(--good)" : "var(--pulse)"}">${pct(r.c)}</span>`}</td></tr>`).join("")}</tbody></table></div><p class="tiny muted">Change uses estimated one-rep max for weighted sets, so heavier weight for fewer reps can still count as progress.</p></section>`;
@@ -1172,7 +1181,7 @@ function personalBests(t0, t1) { // new bests set between t0 and t1, compared wi
     if (better) best[key] = { v, text };
   };
   S.logs.filter(l => l.status === "done").sort((a, b) => a.startedAt - b.startedAt).forEach(l => {
-    if (l.kind === "strength" || !l.kind) { const per = {}; (l.sets || []).forEach(x => { const v = x.measure === "secs" ? x.reps : x.measure === "band" ? eqReps(x.reps, x.band) : (e1rm(x.weight, x.reps) || x.reps); if (!per[x.exName] || v > per[x.exName].v) per[x.exName] = { v, x }; });
+    if (l.kind === "strength" || !l.kind) { const per = {}; (l.sets || []).forEach(x => { const v = x.measure === "secs" ? x.reps : x.measure === "band" ? bandEq(x) : (e1rm(x.weight, x.reps) || x.reps); if (!per[x.exName] || v > per[x.exName].v) per[x.exName] = { v, x }; });
       Object.entries(per).forEach(([n, o]) => consider("ex:" + n, n, o.v, setText(o.x), l)); }
     if (l.kind === "row" && l.row && l.row.distance > 0) { consider("row:dist", "Longest row", l.row.distance, `${fmtNum(l.row.distance)} m`, l);
       if (l.row.seconds >= 600) consider("row:pace", "Row distance per minute (10 min+)", l.row.distance / l.row.seconds * 60, `${fmtNum(l.row.distance / l.row.seconds * 60, 1)} m/min`, l); }
@@ -1389,7 +1398,7 @@ function fitnessScore(upTo = Infinity) {
 function strengthChange() { // average change across exercises, first session vs latest
   const strength = S.logs.filter(l => (l.kind === "strength" || !l.kind) && l.status === "done").sort((a, b) => a.startedAt - b.startedAt);
   const byEx = {};
-  strength.forEach(l => { const per = {}; (l.sets || []).forEach(s => { const v = s.measure === "secs" ? s.reps : s.measure === "band" ? eqReps(s.reps, s.band) : (e1rm(s.weight, s.reps) || s.reps); per[s.exName] = Math.max(per[s.exName] || 0, v); });
+  strength.forEach(l => { const per = {}; (l.sets || []).forEach(s => { const v = s.measure === "secs" ? s.reps : s.measure === "band" ? bandEq(s) : (e1rm(s.weight, s.reps) || s.reps); per[s.exName] = Math.max(per[s.exName] || 0, v); });
     Object.entries(per).forEach(([n, v]) => { (byEx[n] = byEx[n] || []).push({ t: l.startedAt, v }); }); });
   const ch = Object.values(byEx).filter(a => a.length >= 2 && a[0].v > 0).map(a => Math.max(-.5, Math.min(.5, a[a.length - 1].v / a[0].v - 1)));
   return ch.length ? { change: ch.reduce((a, b) => a + b, 0) / ch.length, n: ch.length, since: strength[0].startedAt } : null;
